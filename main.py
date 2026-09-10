@@ -113,7 +113,6 @@ def connect_to_spreadsheets():
 
 
 def get_sheets_values(spreadsheet_id, range_name):
-    """Get values from Google Sheets using requests directly."""
     creds = connect_to_spreadsheets()
     if not creds or not creds.valid:
         print("No valid credentials available")
@@ -132,9 +131,9 @@ def get_sheets_values(spreadsheet_id, range_name):
     try:
         # Force IPv4 to avoid IPv6 issues
         original_getaddrinfo = socket.getaddrinfo
-        socket.getaddrinfo = lambda *args, **kwargs: original_getaddrinfo(*args, **kwargs)[:1]  # Force IPv4
+        socket.getaddrinfo = lambda *args, **kwargs: original_getaddrinfo(*args, **kwargs)[:1]
         response = requests.get(url, headers=headers, timeout=30)
-        socket.getaddrinfo = original_getaddrinfo  # Restore original function
+        socket.getaddrinfo = original_getaddrinfo
     except Exception as e:
         print(f"Request to Sheets API failed: {e}")
         return None
@@ -269,7 +268,6 @@ def load_students_fromc_csv(filename: str) -> List[Student]:
 def find_student(telegram_id: int):
     df = pd.concat([get_students_from_spreadsheets(), get_students_to_spam_from_spreadsheets()], ignore_index=True)
     if df.empty or not df.loc[df['id'] == telegram_id].values.flatten().tolist():
-        print(df)
         return None
     return Student(df.loc[df['id'] == telegram_id].values.flatten().tolist())
 
@@ -277,6 +275,7 @@ def find_student(telegram_id: int):
 def sync_local_students():
     try:
         df = get_students_from_spreadsheets()
+        print(df)
         df.to_csv('data/students.csv', index=False)
     except Exception as e:
         print(f"Sync failed: {e}")
