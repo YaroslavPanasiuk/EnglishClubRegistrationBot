@@ -2,30 +2,38 @@ import asyncio
 from datetime import datetime, time as dtime
 import logging
 import os
-import re
-import sys
-import time
 import traceback
+from pathlib import Path
 
 import pytz
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, CallbackQueryHandler, \
-    ConversationHandler, ContextTypes
-from telegram.error import BadRequest, Forbidden
+    ConversationHandler, ContextTypes, PicklePersistence
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 
+import state
 import store
-from config import ADMIN_IDS, BOT_TOKEN, SUPER_ADMIN_ID
+from config import ADMIN_CHAT_IDS, BOT_TOKEN, SUPER_ADMIN_CHAT_ID
 from keyboards import exact_match, inline_keyboard, menu_markup, reply_keyboard
 from models import row_from_user_data
 from texts import get_list, get_text
+from validators import normalize_name, normalize_phone
 
 logger = logging.getLogger(__name__)
 
 (ENTER_NAME, ENTER_PHONE, ENTER_SEX, ENTER_UNI, ENTER_COURSE, ENTER_VISITED, SPECIFY_VISITED, ENTER_HOW_COME,
  ENTER_ENGLISH_LEVEL, ENTER_RELIGIOUS, EXIT_CONVERSATION, SPAM_MESSAGE) = range(12)
-REGISTRATION_IS_CLOSED = False
+
+#: Conversation state, so a restart does not drop in-progress registrations.
+PERSISTENCE_PATH = Path("data/conversations.pickle")
+#: Telegram rejects messages over 4096 characters.
+MAX_MESSAGE_LENGTH = 3500
+#: Report broadcast progress every N recipients rather than once per recipient.
+BROADCAST_PROGRESS_EVERY = 25
+#: Pause between broadcast sends, to stay under Telegram's rate limit.
+BROADCAST_DELAY_SECONDS = 0.5
 
 
 def get_default_visited_text(sex: str) -> str:
@@ -54,7 +62,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def ask_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if REGISTRATION_IS_CLOSED:
+    if state.registration_is_closed():
         await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('REGISTRAION_IS_STOPPED'),
                                  reply_markup=menu_markup())
         return ConversationHandler.END
@@ -70,11 +78,19 @@ async def ask_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def ask_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if context.user_data.get('phone') is None:
-        name = update.message.text.split()
-        if len(name) < 2 or re.search('\\w', name[1]) is None:
-            return await ask_name(update, context)
-        name = update.message.text
+    """Store the name, then ask for a phone number.
+
+    A rejected name re-asks from this same state. It used to call ask_name,
+    which clears user_data and re-checks the registration sheet, so every typo
+    restarted the conversation and cost a network round trip.
+    """
+    if context.user_data.get('name') is None:
+        name = normalize_name(update.message.text)
+        if name is None:
+            await context.bot.send_message(chat_id=update.effective_chat.id,
+                                           text=get_text('ASK_NAME'),
+                                           parse_mode=ParseMode.HTML)
+            return ENTER_PHONE
         context.user_data['name'] = name
         await context.bot.send_message(chat_id=update.effective_chat.id,
                                  text=get_text('RESTART_REGISTRATION_INFO').format(name.split()[0]))
@@ -83,11 +99,20 @@ async def ask_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def ask_sex(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    phone = update.message.text
+    """Store the phone number, then ask for sex.
+
+    A rejected number says *why* and re-asks from this same state. The old code
+    silently re-asked, leaving people retyping the same format; it also stored
+    the invalid number first so that re-entering ask_phone would skip the name
+    branch, which only worked by side effect.
+    """
+    phone = normalize_phone(update.message.text)
+    if phone is None:
+        await update.message.reply_text(get_text('INVALID_PHONE'))
+        await update.message.reply_text(get_text('ASK_PHONE'))
+        return ENTER_SEX
     context.user_data['phone'] = phone
-    if not (len(phone) == 12 and phone.isdigit()):
-        return await ask_phone(update, context)
-    context.user_data['nickname'] = update.message.from_user.username
+    context.user_data['nickname'] = update.message.from_user.username or ''
     await context.bot.send_message(
         chat_id=update.effective_chat.id, text=get_text('ASK_SEX'),
         reply_markup=reply_keyboard([get_text('MALE'), get_text('FEMALE')], 2,
@@ -183,6 +208,18 @@ async def button_how_come(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await ask_how_come(update, context)
 
 
+async def specified_visited_typed(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Accept a typed answer in the event-picker state.
+
+    That state only had a CallbackQueryHandler, so anyone who typed instead of
+    tapping got silence with no way forward short of /restart_registration.
+    """
+    typed = (update.message.text or '').strip()
+    if typed:
+        context.user_data['specified_visited'] = typed
+    return await ask_how_come(update, context)
+
+
 async def ask_how_come(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await context.bot.send_message(
         chat_id=update.effective_chat.id, text=get_ask_how_come_text(context.user_data['sex']),
@@ -215,11 +252,11 @@ async def exit_conversation(update: Update, context: ContextTypes.DEFAULT_TYPE):
         store.register(row_from_user_data(context.user_data))
     except Exception:
         logger.exception("registration failed for chat %s", update.effective_chat.id)
-        await context.bot.send_message(chat_id=int(SUPER_ADMIN_ID), text=traceback.format_exc())
-        await context.bot.send_message(
-            chat_id=int(SUPER_ADMIN_ID),
-            text=f'failed to register chat id {context.user_data.get("id")}; '
-                 f'details are in the bot log')
+        if SUPER_ADMIN_CHAT_ID:
+            await context.bot.send_message(
+                chat_id=SUPER_ADMIN_CHAT_ID,
+                text=f'failed to register chat id {context.user_data.get("id")}; '
+                     f'details are in the bot log')
     finally:
         await show_menu(update, context)
     return ConversationHandler.END
@@ -239,12 +276,8 @@ async def finish_conversation(update: Update, context: ContextTypes.DEFAULT_TYPE
     return ConversationHandler.END
 
 
-def is_admin(id: int) -> bool:
-    admins = ADMIN_IDS.split(" ")
-    for i in range(len(admins)):
-        if int(admins[i]) == id:
-            return True
-    return False
+def is_admin(chat_id: int) -> bool:
+    return chat_id in ADMIN_CHAT_IDS
 
 
 async def spam_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -252,63 +285,117 @@ async def spam_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("ignoring /spam_message from non-admin %s", update.effective_chat.id)
         return ConversationHandler.END
     students = store.spam_recipients()
+    if not students:
+        await context.bot.send_message(chat_id=update.effective_chat.id,
+                                       text='The broadcast list is empty.')
+        return ConversationHandler.END
     receivers = ''
     for chat_id, name in students:
         receivers = receivers + f"{chat_id} - {name}\n"
-        if len(receivers) > 3500:
+        if len(receivers) > MAX_MESSAGE_LENGTH:
             await context.bot.send_message(chat_id=update.effective_chat.id,
                                      text=get_text('MESSAGE_TO_SPAM').format(len(students), receivers))
             receivers = ''
-    await context.bot.send_message(chat_id=update.effective_chat.id,
-                             text=get_text('MESSAGE_TO_SPAM').format(len(students), receivers))
+    if receivers:
+        await context.bot.send_message(chat_id=update.effective_chat.id,
+                                 text=get_text('MESSAGE_TO_SPAM').format(len(students), receivers))
     return SPAM_MESSAGE
 
 
+async def _copy_with_retry(bot, chat_id: int, from_chat_id: int, message_id: int) -> None:
+    """Copy one message, honouring Telegram's own flood-control delay.
+
+    RetryAfter was not caught before, so a large broadcast simply dropped the
+    messages that tripped the rate limit.
+    """
+    for attempt in range(3):
+        try:
+            await bot.copy_message(chat_id=chat_id, from_chat_id=from_chat_id,
+                                   message_id=message_id)
+            return
+        except RetryAfter as exc:
+            delay = float(getattr(exc, 'retry_after', 5)) + 0.5
+            logger.warning("rate limited; waiting %.1fs before retrying %s", delay, chat_id)
+            await asyncio.sleep(delay)
+    raise RetryAfter(0)
+
+
 async def ask_spam_message_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    students = store.spam_recipients()
+    recipients = store.spam_recipients()
     current_chat_id = update.effective_chat.id
     message = update.message
 
-    try:
-        for chat_id, name in students:
-            try:
-                await context.bot.copy_message(
-                    chat_id=int(chat_id),
-                    from_chat_id=current_chat_id,
-                    message_id=message.message_id
-                )
+    sent = 0
+    problems = []
 
-                await asyncio.sleep(0.05)
+    try:
+        for index, (chat_id, name) in enumerate(recipients, start=1):
+            try:
+                await _copy_with_retry(context.bot, int(chat_id), current_chat_id,
+                                       message.message_id)
+                sent += 1
+            except Forbidden as exc:
+                problems.append(f'{name}: blocked the bot'
+                                if "bot was blocked" in str(exc).lower()
+                                else f'{name}: permission error ({exc})')
+            except BadRequest as exc:
+                problems.append(f'{name}: has never messaged the bot'
+                                if "chat not found" in str(exc).lower()
+                                else f'{name}: bad request ({exc})')
+            except RetryAfter:
+                problems.append(f'{name}: still rate limited after 3 attempts')
+            except (TelegramError, ValueError) as exc:
+                problems.append(f'{name}: {exc}')
+
+            # A progress line per recipient doubled the message volume and the
+            # rate-limit pressure; report periodically instead.
+            if index % BROADCAST_PROGRESS_EVERY == 0:
                 await context.bot.send_message(
                     chat_id=current_chat_id,
-                    text=f'sent to {name}, id = {chat_id}'
-                )
-                await asyncio.sleep(0.5)
+                    text=f'progress: {index}/{len(recipients)} processed, {sent} delivered')
+            await asyncio.sleep(BROADCAST_DELAY_SECONDS)
 
-            except Forbidden as e:
-                error_msg = f'{name} has blocked me' if "bot was blocked" in str(e).lower() else f'Permission error with {name}: {e}'
-                await report_error(context.bot, current_chat_id, error_msg)
+        summary = f'done: {sent}/{len(recipients)} delivered'
+        if problems:
+            summary += f', {len(problems)} failed'
+        await context.bot.send_message(chat_id=current_chat_id, text=summary)
+        for chunk in _chunk_lines(problems, MAX_MESSAGE_LENGTH):
+            await context.bot.send_message(chat_id=current_chat_id, text=chunk)
 
-            except BadRequest as e:
-                error_msg = f'{name} has not yet contacted me' if "chat not found" in str(e).lower() else f'Bad request for {name}: {e}'
-                await report_error(context.bot, current_chat_id, error_msg)
-
-            except Exception as e:
-                await report_error(context.bot, current_chat_id, f'Error sending to {name}: {e}')
-
-        await context.bot.send_message(chat_id=current_chat_id, text='sentAll')
-
-    except Exception as e:
-        await context.bot.send_message(chat_id=int(SUPER_ADMIN_ID), text=traceback.format_exc())
-        if current_chat_id != int(SUPER_ADMIN_ID):
-            await context.bot.send_message(chat_id=update.effective_chat.id, text=f"Error: {str(e)}")
+    except Exception:
+        logger.exception("broadcast aborted")
+        await report_error(context.bot, current_chat_id,
+                           'Broadcast aborted; details are in the bot log.')
     return ConversationHandler.END
 
 
+def _chunk_lines(lines, limit: int):
+    """Group lines into messages under Telegram's length limit."""
+    buffer = ''
+    for line in lines:
+        if len(buffer) + len(line) + 1 > limit:
+            if buffer:
+                yield buffer
+            buffer = line
+        else:
+            buffer = f'{buffer}\n{line}' if buffer else line
+    if buffer:
+        yield buffer
+
+
 async def report_error(bot, chat_id, msg):
-    await bot.send_message(chat_id=int(SUPER_ADMIN_ID), text=msg)
-    if chat_id != int(SUPER_ADMIN_ID):
-        time.sleep(1)
+    """Tell the super admin, and the acting admin if that is someone else.
+
+    This used to call time.sleep(1), which blocks the event loop and so stalled
+    the entire bot for every error reported during a broadcast.
+    """
+    logger.warning("%s", msg)
+    if SUPER_ADMIN_CHAT_ID:
+        await bot.send_message(chat_id=SUPER_ADMIN_CHAT_ID, text=msg)
+        if chat_id != SUPER_ADMIN_CHAT_ID:
+            await asyncio.sleep(1)
+            await bot.send_message(chat_id=chat_id, text=msg)
+    elif chat_id:
         await bot.send_message(chat_id=chat_id, text=msg)
 
 
@@ -344,16 +431,14 @@ async def send_connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def close_registration(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_chat.id):
         return
-    global REGISTRATION_IS_CLOSED
-    REGISTRATION_IS_CLOSED = True
+    state.set_registration_closed(True)
     await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('REGISTRATION_CLOSED'))
 
 
 async def open_registration(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_chat.id):
         return
-    global REGISTRATION_IS_CLOSED
-    REGISTRATION_IS_CLOSED = False
+    state.set_registration_closed(False)
     await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('REGISTRATION_OPENED'))
 
 
@@ -361,12 +446,47 @@ async def restart_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_chat.id):
         return
     await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('RESTART_BOT'))
-    os.execv(sys.executable, [sys.executable] + sys.argv)
+    # Stop polling and the job queue cleanly, then exit; the container's restart
+    # policy brings the bot back. os.execv replaced the process mid-poll, leaving
+    # the Telegram long-poll connection abandoned.
+    logger.info("restart requested by %s; shutting down", update.effective_chat.id)
+    context.application.create_task(_shutdown(context.application))
+
+
+async def _shutdown(application) -> None:
+    await asyncio.sleep(1)  # let the acknowledgement reach Telegram first
+    application.stop_running()
 
 
 async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
+    if not SUPER_ADMIN_CHAT_ID:
+        return
     message = "🌞 Good morning! Bot is running normally!"
-    await context.bot.send_message(chat_id=int(SUPER_ADMIN_ID), text=message, parse_mode=ParseMode.HTML)
+    await context.bot.send_message(chat_id=SUPER_ADMIN_CHAT_ID, text=message,
+                                   parse_mode=ParseMode.HTML)
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Last-resort handler so a failure is neither silent nor fatal.
+
+    Without this registered, an exception raised in any handler went only to
+    the logs and the user was left staring at an unanswered message.
+    """
+    logger.exception("unhandled error while processing an update", exc_info=context.error)
+    chat = getattr(getattr(update, 'effective_chat', None), 'id', None)
+    if chat:
+        try:
+            await context.bot.send_message(chat_id=chat, text=get_text('UNEXPECTED_ERROR'))
+        except TelegramError:
+            logger.warning("could not notify chat %s about the error", chat)
+    if SUPER_ADMIN_CHAT_ID and SUPER_ADMIN_CHAT_ID != chat:
+        try:
+            await context.bot.send_message(
+                chat_id=SUPER_ADMIN_CHAT_ID,
+                text=f'Error while handling an update from {chat}:\n'
+                     f'{"".join(traceback.format_exception_only(type(context.error), context.error)).strip()}')
+        except TelegramError:
+            logger.warning("could not notify the super admin about the error")
 
 
 async def list_scheduled_jobs(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -418,9 +538,15 @@ def main():
     store.backup()
     store.sync_cache()
 
+    logger.info('registration is %s',
+                'closed' if state.registration_is_closed() else 'open')
+    logger.info('admins: %s', sorted(ADMIN_CHAT_IDS))
     logger.info('ready')
 
-    application = Application.builder().token(BOT_TOKEN).build()
+    # Persist conversation state: a restart used to drop every in-progress
+    # registration mid-flow, and /restart_bot makes restarts routine.
+    persistence = PicklePersistence(filepath=str(PERSISTENCE_PATH))
+    application = Application.builder().token(BOT_TOKEN).persistence(persistence).build()
 
     job_queue = application.job_queue
 
@@ -453,7 +579,10 @@ def main():
             ENTER_COURSE: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_course)],
             ENTER_VISITED: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_visited)],
             SPECIFY_VISITED: [MessageHandler(filters.TEXT & (~ filters.COMMAND), specify_visited)],
-            ENTER_HOW_COME: [CallbackQueryHandler(button_how_come, pattern='next|\\d')],
+            ENTER_HOW_COME: [
+                CallbackQueryHandler(button_how_come, pattern='next|\\d'),
+                MessageHandler(filters.TEXT & (~ filters.COMMAND), specified_visited_typed),
+            ],
             ENTER_ENGLISH_LEVEL: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_english_level)],
             ENTER_RELIGIOUS: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_religious)],
             EXIT_CONVERSATION: [MessageHandler(filters.TEXT & (~ filters.COMMAND), exit_conversation)]
@@ -469,6 +598,7 @@ def main():
     application.add_handler(CommandHandler('restart_bot', restart_bot))
     application.add_handler(send_spam_conversation_handler)
     application.add_handler(CommandHandler('list_jobs', list_scheduled_jobs))
+    application.add_error_handler(on_error)
 
     application.run_polling()
 

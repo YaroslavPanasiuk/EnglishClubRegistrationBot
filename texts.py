@@ -18,6 +18,22 @@ logger = logging.getLogger(__name__)
 
 TEXTS_PATH = Path("data/texts.json")
 
+#: Strings the code needs that are not yet in the spreadsheet.
+#:
+#: The spreadsheet stays the source of truth: anything defined there wins. These
+#: exist only so a newly added string does not surface as a "[KEY]" placeholder
+#: in chat before someone adds the row. Add the row, and the fallback is
+#: ignored -- these two are placeholder wording and want a native review.
+FALLBACKS: Dict[str, str] = {
+    "INVALID_PHONE": (
+        "Не вдалося розпізнати номер телефону. "
+        "Введи його у форматі 380XXXXXXXXX або 0XXXXXXXXX."
+    ),
+    "UNEXPECTED_ERROR": (
+        "Щось пішло не так. Спробуй ще раз або звернись до організаторів."
+    ),
+}
+
 _texts: Dict[str, str] = {}
 _loaded = False
 
@@ -76,10 +92,14 @@ def get_text(key: str) -> str:
     if not _loaded:
         reload()
     value = _texts.get(key)
-    if value is None:
-        logger.warning("missing text key %r", key)
-        return f"[{key}]"
-    return value
+    if value is not None:
+        return value
+    fallback = FALLBACKS.get(key)
+    if fallback is not None:
+        logger.info("text key %r is not in the spreadsheet; using the built-in fallback", key)
+        return fallback
+    logger.warning("missing text key %r", key)
+    return f"[{key}]"
 
 
 def get_list(key: str) -> List[str]:

@@ -4,53 +4,93 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Telegram bot (python-telegram-bot v20, polling mode) that registers students for an English Club. A Google Spreadsheet is the real database; `data/` holds a local cache. All user-facing text is Ukrainian and lives in the spreadsheet, not in code.
+Telegram bot (python-telegram-bot 20.7, polling) that registers students for an English Club. A Google Spreadsheet is the database; `data/` is a regenerable cache. All user-facing text is Ukrainian and lives in the spreadsheet, not in code.
 
 ## Commands
 
 ```bash
-./run.sh                  # build + run in Docker (mounts ./data into the container)
-python main.py            # run directly; needs .env, credentials.json, token.json present
-pip install -r requirements.txt
-./commit.sh               # git add . && commit -m "autocommit" && push origin main
+python main.py                       # run (needs .env + service-account.json)
+./run.sh                             # build and run in a container
+pip install -r requirements-dev.txt  # runtime deps + pytest + ruff
+pytest                               # whole suite
+pytest tests/test_store.py::TestBackup   # one class
+pytest -k normalize_phone                # by name
+ruff check .
 ```
 
-There are no tests, linter, or build step. Deployment target is a worker process (`Procfile`: `worker: python main.py`).
-
-Note: `requirements.txt` is incomplete — `main.py` also imports `pytz` and `requests`. Add them if you touch dependency setup.
-
-Branches: work happens on `main`; the "main branch" metadata says `master` but `master` is not what is used.
+No build step. Deployment is a worker process (`Procfile`).
 
 ## Architecture
 
-Everything is in `main.py` (~930 lines), plus `config.py` which is only `os.getenv` passthrough for `.env`.
+| Module | Responsibility |
+| --- | --- |
+| `config.py` | Reads `.env`; parses admin ids. No logic. |
+| `sheets.py` | Sheets transport: service-account auth, retries, range parsing |
+| `store.py` | Registration operations (read, register, unregister, backup, sync) |
+| `models.py` | `FIELDS` schema, `Student`, `normalize_id` |
+| `cache.py` | Local CSV mirror of the registration tab |
+| `texts.py` | In-memory store of the bot's strings |
+| `keyboards.py` | Keyboard construction |
+| `validators.py` | Phone and name normalisation |
+| `state.py` | Bot state that outlives the process |
+| `main.py` | Handlers and wiring |
 
-**Google Sheets is the source of truth.** One spreadsheet (`SAMPLE_SPREADSHEET_ID`) with four named ranges, each configured via `.env`:
-- `REGISTRATION_RANGE_NAME` — registered students (columns A:M, header in row 1)
-- `RESERVE_RANGE_NAME` — backup copy, written by `backup_table()` at startup
-- `SPAM_RANGE_NAME` — "Users to spam" tab: broadcast recipient list, and also searched by `find_student`
-- `TEXTS_RANGE_NAME` — two-column key/value table of every bot string
+### The spreadsheet is the database
 
-Sheets access is **hand-rolled REST over `requests`**, not the `googleapiclient` service object (despite the imports): `get_sheets_values()` / the PUT calls in `add_student`, `backup_table`, `remove_student` build URLs directly and pass `creds.token` as a bearer header. Each of those calls monkey-patches `socket.getaddrinfo` to force IPv4 (the container is also run with IPv6 disabled) — keep that pattern if you add a new Sheets call. OAuth creds come from `credentials.json` + a cached `token.json`; an expired token with no refresh token falls back to `InstalledAppFlow.run_local_server`, which will hang a headless deploy.
+Four ranges, configured in `.env`, all **sheet-qualified** (`Реєстрація!A1:M1000`). An unqualified range silently resolves against the spreadsheet's *first* tab — that was a real bug. `sheets.SheetRange.parse` rejects unqualified ranges outright.
 
-**Text lookup.** `get_text(KEY)` reads `data/texts.json` on every call and returns `"[KEY]"` when a key is missing, so missing strings surface in the UI rather than crashing. `update_texts()` refreshes that file from the sheet at startup; if the fetch fails the previous cached file is reused. Multi-choice option lists (`UNIVERSITIES`, `COURSES`, `ENGLISH_LEVELS`, `ADVERTISEMENTS`, `ATTITUDES`, `OUR_EVENTS`) are single sheet cells split on `"; "`.
+| Range var | Tab | Contents |
+| --- | --- | --- |
+| `REGISTRATION_RANGE_NAME` | `Реєстрація` | Students, columns A:M |
+| `RESERVE_RANGE_NAME` | `Reserve` | Backup, written at startup |
+| `SPAM_RANGE_NAME` | `Users to spam` | Broadcast list (A:B — id, name only) |
+| `TEXTS_RANGE_NAME` | `Репліки` | Key/value table of every bot string |
 
-Two consequences worth remembering:
-- `main()` calls `get_text()` while *registering* handlers — menu buttons are matched with `filters.Regex(f"^{get_text('…_BUTTON')}$")`. Changing a button label in the sheet requires a bot restart (`/restart_bot` re-execs the process).
-- Adding a new menu button means: new row in the texts sheet, a handler, a `MessageHandler` registration, and an entry in `get_menu_markup()`.
+Two tab names contain spaces or Cyrillic, so derived ranges must keep the sheet name quoted — `sheets._quote_sheet` handles this. Writes go through `append_row` (server allocates the row; never compute a row index) or `replace_range` (writes, then clears the tail).
 
-**Registration flow** is one `ConversationHandler`. State constants are named for the question *about to be asked*, so handler `ask_X` is registered under state `ENTER_X` but stores the answer to the *previous* question before asking X. Validation is done by re-invoking the previous handler (e.g. `ask_sex` calls `ask_phone` again if the phone is not 12 digits), so a handler can run both as a state transition and as a retry.
+Auth is a **service account**, keyed by `SERVICE_ACCOUNT_FILE`. Never paste the key into `.env`: python-dotenv cannot read multi-line values and silently loads just the opening brace. The spreadsheet must be shared with the service account's `client_email`.
 
-**Column order is load-bearing.** `exit_conversation` submits the row as `list(context.user_data.values())` — it relies on the dict insertion order of the `context.user_data[...]` assignments spread across the handlers matching spreadsheet columns A:M (`id, name, phone, nickname, sex, uni, course, visited, specified_visited, how_come, english_level, religious, registration_time`). Adding or reordering a question requires changing the sheet columns, the `Student.__init__` positional indices, and the assignment order together.
+### FIELDS is load-bearing
 
-**Event multi-select** (`button_how_come`) stores state in the inline keyboard itself: clicking toggles a `' ✅'` suffix on a button's text, and the joined set of checked labels is re-derived from the markup into `user_data['specified_visited']`. There is no separate selection state.
+`models.FIELDS` is the single source of truth for sheet column order, `Student`'s positional layout, and the CSV header. Build rows with `row_from_user_data`, **never** `list(context.user_data.values())` — the latter depended on the insertion order of assignments spread across nine handlers, so reordering one silently wrote answers into the wrong columns. Adding a question means changing `FIELDS` and the spreadsheet columns together.
 
-**Gendered copy.** `get_visited_text` / `get_ask_how_come_text` / `get_default_visited_text` pick a `_MALE` or `_FEMALE` text key by comparing `user_data['sex']` against `get_text('FEMALE')`, so the sheet's `MALE`/`FEMALE` values must exactly match the sex buttons.
+Sheet cells are always strings; chat ids are ints. Compare them through `models.normalize_id`.
 
-**Admin surface.** `is_admin()` checks the chat id against space-separated `ADMIN_IDS`; `SUPER_ADMIN_ID` is where tracebacks and per-recipient broadcast progress are reported. Admin commands: `/spam_message` (copies the admin's next message to every id in the spam range, with per-recipient `Forbidden`/`BadRequest` reporting), `/cancel`, `/open_registration`, `/close_registration` (toggles the in-memory `REGISTRATION_IS_CLOSED` global — not persisted across restarts), `/restart_bot`, `/list_jobs`. User commands: `/start`, `/menu`, `/restart_registration` (deletes the user's sheet row so they can register again). `config.txt` holds the Ukrainian command descriptions for BotFather.
+Rows arrive ragged (the API omits trailing empty cells), so `Student.from_row` pads. It rejects rows *longer* than `FIELDS`, and `store._to_students` truncates-with-a-warning rather than dropping a student.
 
-**Jobs** use the PTB job queue and must be given UTC times — `get_utc_time(h, m)` converts from `Europe/Kiev`. Currently only two heartbeat messages to the super admin.
+### Text indirection
 
-## Secrets
+`texts.get_text(KEY)` reads an in-memory dict; `texts.get_list(KEY)` splits a multiple-choice cell on `;`. A key with no spreadsheet row falls back to `texts.FALLBACKS`, then to a visible `[KEY]` placeholder. When you add a `get_text` call for a new key, add it to `FALLBACKS` **and** tell the user to add a spreadsheet row — `tests/test_text_keys.py` enforces that every referenced key resolves.
 
-`.env` is gitignored, but `credentials.json`, `token.json`, and `data/students.csv` (real names, phone numbers, Telegram handles) are **committed**. Do not add new personal data to the repo, and do not echo `data/students.csv` contents into output that leaves the machine.
+Menu buttons are matched with `filters.Regex(exact_match(key))`, built at handler-registration time. So:
+- Changing a button label in the spreadsheet requires a bot restart.
+- Labels go through `re.escape` — they are edited by non-technical people and may contain regex metacharacters.
+- A new menu button needs a spreadsheet row, a handler, an entry in `main.MENU_HANDLERS`, and one in `keyboards.MENU_BUTTON_KEYS`.
+
+### Registration flow
+
+One `ConversationHandler`. State constants are named for the question *about to be asked*, so handler `ask_X` is registered under state `ENTER_X` and stores the answer to the *previous* question before asking X.
+
+A rejected answer re-asks **from the same state** and returns that state. Do not implement a retry by calling the previous handler: `ask_name` clears `user_data` and consults the sheet, so routing a typo through it restarts the conversation and costs a network round trip. (This is exactly the bug that `tests/test_handlers.py::TestAskSex::test_an_unreadable_number_explains_and_re_asks_in_place` guards.)
+
+Event multi-select (`button_how_come`) keeps its state in the inline keyboard itself: a click toggles a `' ✅'` suffix and the selection is re-derived from the markup. That state also accepts typed text via `specified_visited_typed`.
+
+Conversation state is persisted (`PicklePersistence` into `data/`), so a restart does not drop in-progress registrations.
+
+### Admin surface
+
+`is_admin` checks `config.ADMIN_CHAT_IDS`, which is parsed once at import, tolerates any separator, and always includes `SUPER_ADMIN_ID`. Commands: `/spam_message`, `/cancel`, `/open_registration`, `/close_registration`, `/restart_bot`, `/list_jobs`. The registration-closed flag lives in `data/state.json`, not a global.
+
+Broadcasts honour `RetryAfter` and report progress every `BROADCAST_PROGRESS_EVERY` recipients — not once per recipient, which doubled the message volume and the rate-limit pressure.
+
+Never send student personal data into a Telegram message. Failure alerts carry a chat id and a reason; detail goes to the log.
+
+Jobs must be given tz-aware times (`Europe/Kyiv`).
+
+## Secrets and personal data
+
+`.env`, `service-account.json`, and `data/` are gitignored and must stay that way. `data/students.csv` holds real names, phone numbers, and Telegram handles — never commit it, and never echo its contents anywhere that leaves the machine. Committed credentials and student data were purged from history in Nov 2026; do not reintroduce the pattern.
+
+## Testing notes
+
+Tests use fakes, not the network: `tests/test_store.py` substitutes a `FakeSheets`, and `tests/test_handlers.py` drives handlers with fake update/context objects via `asyncio.run`. Nothing in the suite touches the real spreadsheet. If you change a sheet *write* path, it cannot be verified by the suite alone — ask the user before writing to their live sheet.

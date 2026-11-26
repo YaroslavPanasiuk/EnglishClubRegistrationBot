@@ -1,0 +1,67 @@
+import pytest
+
+from config import _parse_chat_ids
+
+
+class TestParseChatIds:
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("111 222", {111, 222}),
+            ("111,222", {111, 222}),
+            ("111, 222 ; 333", {111, 222, 333}),
+            ("111\n222", {111, 222}),
+            ("  111  ", {111}),
+            ("111 111", {111}),
+        ],
+    )
+    def test_parses_any_reasonable_separator(self, raw, expected):
+        assert _parse_chat_ids(raw) == expected
+
+    @pytest.mark.parametrize("raw", ["", None, "   ", ",", " , ; "])
+    def test_empty_input_yields_no_admins_instead_of_raising(self, raw):
+        """int('') used to raise ValueError inside the running handler."""
+        assert _parse_chat_ids(raw) == set()
+
+    def test_trailing_separator_is_tolerated(self):
+        assert _parse_chat_ids("111 222 ") == {111, 222}
+
+    def test_non_numeric_entries_are_skipped_not_fatal(self, caplog):
+        with caplog.at_level("WARNING"):
+            assert _parse_chat_ids("111 oops 222") == {111, 222}
+        assert "oops" in caplog.text
+
+    def test_negative_ids_are_allowed(self):
+        """Group chat ids are negative."""
+        assert _parse_chat_ids("-1001234567890") == {-1001234567890}
+
+
+class TestAdminSet:
+    def test_super_admin_is_always_an_admin(self, monkeypatch):
+        """Listing the super admin twice was easy to forget."""
+        import importlib
+
+        import config
+
+        monkeypatch.setenv("ADMIN_IDS", "111 222")
+        monkeypatch.setenv("SUPER_ADMIN_ID", "999")
+        reloaded = importlib.reload(config)
+        try:
+            assert reloaded.ADMIN_CHAT_IDS == frozenset({111, 222, 999})
+            assert reloaded.SUPER_ADMIN_CHAT_ID == 999
+        finally:
+            importlib.reload(config)
+
+    def test_missing_super_admin_does_not_add_none(self, monkeypatch):
+        import importlib
+
+        import config
+
+        monkeypatch.setenv("ADMIN_IDS", "111")
+        monkeypatch.setenv("SUPER_ADMIN_ID", "")
+        reloaded = importlib.reload(config)
+        try:
+            assert reloaded.ADMIN_CHAT_IDS == frozenset({111})
+            assert reloaded.SUPER_ADMIN_CHAT_ID is None
+        finally:
+            importlib.reload(config)

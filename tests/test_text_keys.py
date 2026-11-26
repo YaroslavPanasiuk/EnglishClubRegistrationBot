@@ -45,11 +45,31 @@ def test_the_scan_finds_keys_at_all():
     assert "MENU" in keys
 
 
-def test_every_referenced_key_exists(mirror):
-    missing = {key: sorted(files) for key, files in referenced_keys().items() if key not in mirror}
-    assert not missing, "text keys used in code but absent from the mirror: " + json.dumps(
+def test_every_referenced_key_resolves(mirror):
+    """Each key must come from the spreadsheet or from a curated fallback."""
+    missing = {
+        key: sorted(files)
+        for key, files in referenced_keys().items()
+        if key not in mirror and key not in texts.FALLBACKS
+    }
+    assert not missing, "text keys with no spreadsheet row and no fallback: " + json.dumps(
         missing, indent=2, ensure_ascii=False
     )
+
+
+def test_fallbacks_are_reported_so_they_get_added_to_the_sheet(mirror):
+    """Not a failure -- a visible reminder that the spreadsheet is behind."""
+    pending = sorted(key for key in texts.FALLBACKS if key not in mirror)
+    if pending:
+        pytest.skip(f"these keys still need a spreadsheet row: {pending}")
+
+
+def test_no_fallback_shadows_the_spreadsheet(mirror):
+    """A fallback must never win over a row someone edited in the sheet."""
+    texts.reload()
+    for key in texts.FALLBACKS:
+        if key in mirror:
+            assert texts.get_text(key) == mirror[key]
 
 
 def test_menu_buttons_are_all_defined(mirror):

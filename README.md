@@ -27,12 +27,16 @@ personal data and must never be committed.
 
 | File | Responsibility |
 | --- | --- |
-| `config.py` | Reads `.env`; no logic |
+| `config.py` | Reads `.env`; parses admin ids |
+| `sheets.py` | Sheets transport: auth, retries, range parsing |
+| `store.py` | Registration operations |
 | `models.py` | `FIELDS` schema and the `Student` record |
 | `cache.py` | Local CSV mirror of the registration sheet |
 | `texts.py` | In-memory store of the bot's strings |
 | `keyboards.py` | Telegram keyboard construction |
-| `main.py` | Sheets access, handlers, and wiring |
+| `validators.py` | Phone and name normalisation |
+| `state.py` | Bot state that outlives the process |
+| `main.py` | Handlers and wiring |
 
 `models.FIELDS` is the single source of truth for the order of sheet columns
 A:M, the positional layout a `Student` parses from, and the CSV header. Adding
@@ -45,8 +49,11 @@ assignments across nine handlers.
 
 One `ConversationHandler`. State constants are named for the question *about to
 be asked*, so the handler `ask_X` is registered under state `ENTER_X` and stores
-the answer to the *previous* question before asking X. Validation re-invokes the
-previous handler, so each handler runs both as a state transition and as a retry.
+the answer to the *previous* question before asking X. A rejected answer
+re-asks from the same state and says what was wrong.
+
+Conversation state is persisted to `data/`, so restarting the bot does not drop
+registrations that are mid-flow.
 
 ## Setup
 
@@ -94,6 +101,21 @@ generated from the spreadsheet rather than committed.
 Users: `/start`, `/menu`, `/restart_registration` (clears your row so you can
 register again).
 
-Admins (`ADMIN_IDS`, space-separated chat ids): `/spam_message`, `/cancel`,
+Admins (`ADMIN_IDS` — chat ids separated by spaces, commas or semicolons;
+`SUPER_ADMIN_ID` is always included): `/spam_message`, `/cancel`,
 `/open_registration`, `/close_registration`, `/restart_bot`, `/list_jobs`.
-Tracebacks and broadcast progress go to `SUPER_ADMIN_ID`.
+Error reports go to `SUPER_ADMIN_ID`; student personal data never does.
+
+`/close_registration` persists to `data/state.json`, so it survives a restart.
+
+## Pending spreadsheet rows
+
+`texts.FALLBACKS` carries built-in wording for keys the code needs that the
+spreadsheet does not have yet. Anything defined in the sheet always wins. These
+currently need a row in the `Репліки` tab, and the placeholder wording wants a
+native review:
+
+- `INVALID_PHONE` — shown when a phone number cannot be parsed
+- `UNEXPECTED_ERROR` — shown when a handler raises
+
+`pytest -rs` lists whatever is still pending.
