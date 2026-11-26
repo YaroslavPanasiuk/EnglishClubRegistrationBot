@@ -5,9 +5,13 @@
 # pandas/numpy are gone -- they were used only to read rows, filter one out, and
 # deduplicate by id, which removes a from-source numpy build on Alpine.
 # requests and google-auth-oauthlib went with the hand-rolled REST layer and the
-# user OAuth flow respectively.
+# user OAuth flow respectively. pytz went with get_utc_time; APScheduler still
+# pulls it in transitively, but nothing here imports it.
 python-telegram-bot[job-queue]==20.7
 google-api-python-client==2.130.0
 google-auth==2.29.0
-pytz==2024.1
 python-dotenv==1.0.1
+
+# Required: the base image is Alpine, which ships no system timezone database,
+# so zoneinfo.ZoneInfo("Europe/Kyiv") raises ZoneInfoNotFoundError without this.
+tzdata==2024.1

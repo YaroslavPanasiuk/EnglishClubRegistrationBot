@@ -48,7 +48,11 @@ Four ranges, configured in `.env`, all **sheet-qualified** (`Реєстраці�
 
 Two tab names contain spaces or Cyrillic, so derived ranges must keep the sheet name quoted — `sheets._quote_sheet` handles this. Writes go through `append_row` (server allocates the row; never compute a row index) or `replace_range` (writes, then clears the tail).
 
-Auth is a **service account**, keyed by `SERVICE_ACCOUNT_FILE`. Never paste the key into `.env`: python-dotenv cannot read multi-line values and silently loads just the opening brace. The spreadsheet must be shared with the service account's `client_email`.
+Auth is a **service account**. `SERVICE_ACCOUNT_JSON_B64` (base64, single line) wins over `SERVICE_ACCOUNT_FILE`; the env var exists because a bind-mounted 0600 key is unreadable under rootless Docker, where the host user maps to container uid 0. Never paste raw multi-line JSON into `.env` — python-dotenv reads it as the single character `{`. The spreadsheet must be shared with the service account's `client_email`.
+
+`config.validate()` runs at startup and reports everything wrong at once. All env reads go through `config._env`, which strips surrounding quotes: `docker run --env-file` keeps them where python-dotenv does not, and `ADMIN_IDS="111 222"` silently parsed to *no admins* before this.
+
+`run.sh` keeps `data/` in a named volume, not a bind mount, for the same rootless-uid reason. Deployment notes live in the README.
 
 ### FIELDS is load-bearing
 
@@ -85,7 +89,7 @@ Broadcasts honour `RetryAfter` and report progress every `BROADCAST_PROGRESS_EVE
 
 Never send student personal data into a Telegram message. Failure alerts carry a chat id and a reason; detail goes to the log.
 
-Jobs must be given tz-aware times (`Europe/Kyiv`).
+Jobs are given tz-aware times via `main.local_time`, which resolves the offset per run; converting to UTC once using today's offset was an hour wrong for half the year. `zoneinfo` needs the `tzdata` package here — Alpine ships no system timezone database, so dropping it makes startup raise `ZoneInfoNotFoundError`.
 
 ## Secrets and personal data
 

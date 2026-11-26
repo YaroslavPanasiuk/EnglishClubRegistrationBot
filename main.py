@@ -1,11 +1,10 @@
 import asyncio
 from datetime import datetime, time as dtime
+from zoneinfo import ZoneInfo
 import logging
 import os
 import traceback
 from pathlib import Path
-
-import pytz
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.constants import ParseMode
@@ -15,7 +14,8 @@ from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 
 import state
 import store
-from config import ADMIN_CHAT_IDS, BOT_TOKEN, SUPER_ADMIN_CHAT_ID
+import config
+from config import ADMIN_CHAT_IDS, BOT_TOKEN, SUPER_ADMIN_CHAT_ID, TIMEZONE
 from keyboards import exact_match, inline_keyboard, menu_markup, reply_keyboard
 from models import row_from_user_data
 from texts import get_list, get_text
@@ -504,14 +504,15 @@ async def list_scheduled_jobs(update: Update, context: ContextTypes.DEFAULT_TYPE
         await update.message.reply_text("No scheduled jobs running.")
 
 
-def get_utc_time(hour: int, minute: int, timezone_str: str = "Europe/Kiev"):
-    """Convert local time to UTC"""
-    local_tz = pytz.timezone(timezone_str)
-    local_time = dtime(hour, minute)
-    naive_dt = datetime.combine(datetime.now(), local_time)
-    local_dt = local_tz.localize(naive_dt)
-    utc_time = local_dt.astimezone(pytz.UTC).time()
-    return utc_time
+def local_time(hour: int, minute: int) -> dtime:
+    """A timezone-aware time for the job queue.
+
+    This used to convert to UTC using *today's* offset, so a job scheduled in
+    winter fired an hour off all summer. A tz-aware time lets the scheduler
+    resolve the offset per run, which is what makes it DST-correct. The old
+    default was also "Europe/Kiev", a deprecated alias for "Europe/Kyiv".
+    """
+    return dtime(hour, minute, tzinfo=ZoneInfo(TIMEZONE))
 
 
 MENU_HANDLERS = (
@@ -530,11 +531,23 @@ def main():
         format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
     )
     logger.info("starting up")
-    # Ensure data directory exists
+
+    try:
+        config.validate()
+    except config.ConfigError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(2) from exc
+
     os.makedirs('data', exist_ok=True)
 
-    # Mirror the spreadsheet locally before serving anything.
-    store.refresh_texts()
+    # Mirror the spreadsheet locally before serving anything. The old sequence
+    # printed "ready" even when all three of these had failed.
+    if not store.refresh_texts():
+        logger.error(
+            "no texts available from the spreadsheet or the local cache; "
+            "every message would render as a [KEY] placeholder"
+        )
+        raise SystemExit(1)
     store.backup()
     store.sync_cache()
 
@@ -551,10 +564,11 @@ def main():
     job_queue = application.job_queue
 
     if job_queue:
-        job_queue.run_daily(send_daily_reminder, time=get_utc_time(9, 0), days=tuple(range(7)))
-        job_queue.run_daily(send_daily_reminder, time=get_utc_time(21, 0), days=tuple(range(7)))
-
-        logger.info("scheduled messages initialized")
+        job_queue.run_daily(send_daily_reminder, time=local_time(9, 0), days=tuple(range(7)))
+        job_queue.run_daily(send_daily_reminder, time=local_time(21, 0), days=tuple(range(7)))
+        logger.info("daily heartbeats scheduled for 09:00 and 21:00 %s", TIMEZONE)
+    else:
+        logger.warning("no job queue available; daily heartbeats are disabled")
 
     application.add_handler(CommandHandler('start', start_command))
     application.add_handler(CommandHandler('menu', show_menu))

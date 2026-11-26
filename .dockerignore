@@ -1,0 +1,30 @@
+# Secrets must never be baked into an image. The old Dockerfile did `COPY . .`
+# with no .dockerignore, so .env -- including a service-account private key --
+# shipped inside every build. Config is passed with --env-file at run time and
+# the key is mounted read-only.
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+service-account*.json
+*-sa.json
+
+# Runtime state, regenerated from the spreadsheet; mounted as a volume.
+data/
+
+# Never needed in the image, and venv/ alone was hundreds of megabytes.
+venv/
+.venv/
+.git/
+.gitignore
+.idea/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+pytest.ini
+requirements-dev.txt
+README.md
+CLAUDE.md

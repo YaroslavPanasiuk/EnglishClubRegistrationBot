@@ -65,3 +65,60 @@ class TestAdminSet:
             assert reloaded.SUPER_ADMIN_CHAT_ID is None
         finally:
             importlib.reload(config)
+
+
+class TestEnvQuoteStripping:
+    """python-dotenv strips quotes from .env values; docker --env-file does not.
+
+    ADMIN_IDS="111 222" therefore reached the container with literal quotes
+    attached, every id failed to parse, and the bot silently ended up with no
+    admins -- so every admin command refused everyone.
+    """
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ('"111 222"', "111 222"),
+            ("'111 222'", "111 222"),
+            ("111 222", "111 222"),
+            ('  "111 222"  ', "111 222"),
+            ('"Реєстрація!A1:M1000"', "Реєстрація!A1:M1000"),
+        ],
+    )
+    def test_strips_surrounding_quotes(self, monkeypatch, raw, expected):
+        from config import _env
+
+        monkeypatch.setenv("SOME_VAR", raw)
+        assert _env("SOME_VAR") == expected
+
+    def test_leaves_internal_quotes_alone(self, monkeypatch):
+        from config import _env
+
+        monkeypatch.setenv("SOME_VAR", 'Університет "Львівська Політехніка"')
+        assert _env("SOME_VAR") == 'Університет "Львівська Політехніка"'
+
+    def test_mismatched_quotes_are_not_stripped(self, monkeypatch):
+        from config import _env
+
+        monkeypatch.setenv("SOME_VAR", "\"111'")
+        assert _env("SOME_VAR") == "\"111'"
+
+    def test_unset_returns_the_default(self, monkeypatch):
+        from config import _env
+
+        monkeypatch.delenv("SOME_VAR", raising=False)
+        assert _env("SOME_VAR", "fallback") == "fallback"
+
+    def test_quoted_admin_ids_parse(self, monkeypatch):
+        """End to end: the exact shape that produced zero admins."""
+        import importlib
+
+        import config
+
+        monkeypatch.setenv("ADMIN_IDS", '"388098248 307268401"')
+        monkeypatch.setenv("SUPER_ADMIN_ID", "388098248")
+        reloaded = importlib.reload(config)
+        try:
+            assert reloaded.ADMIN_CHAT_IDS == frozenset({388098248, 307268401})
+        finally:
+            importlib.reload(config)

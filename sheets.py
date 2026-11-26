@@ -13,6 +13,9 @@ Ranges are always sheet-qualified (``Реєстрація!A1:M1000``). Derived r
 the sheet name quoted, because two of the tabs have spaces or Cyrillic names.
 """
 
+import base64
+import binascii
+import json
 import logging
 import random
 import re
@@ -23,7 +26,12 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from config import SAMPLE_SPREADSHEET_ID, SCOPES, SERVICE_ACCOUNT_FILE
+from config import (
+    SAMPLE_SPREADSHEET_ID,
+    SCOPES,
+    SERVICE_ACCOUNT_FILE,
+    SERVICE_ACCOUNT_JSON_B64,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +108,41 @@ def _values():
     if _service is None:
         if not SCOPES:
             raise SheetsError("SCOPES is not configured")
-        credentials = service_account.Credentials.from_service_account_file(
-            SERVICE_ACCOUNT_FILE, scopes=SCOPES.split()
-        )
+        credentials = _credentials()
         _service = build("sheets", "v4", credentials=credentials, cache_discovery=False)
         logger.info("authenticated to Sheets as %s", credentials.service_account_email)
     return _service.spreadsheets().values()
+
+
+def _credentials():
+    """Build service-account credentials from an env var or a key file.
+
+    The env var is preferred because it works where a key file does not: under
+    a container runtime with uid remapping a bind-mounted 0600 key is
+    unreadable, and a managed host may have no persistent filesystem at all.
+    It holds base64 so the value stays on one line -- raw multi-line JSON is
+    unreadable both to python-dotenv and to `docker run --env-file`.
+    """
+    scopes = SCOPES.split()
+    if SERVICE_ACCOUNT_JSON_B64:
+        try:
+            info = json.loads(base64.b64decode(SERVICE_ACCOUNT_JSON_B64))
+        except (ValueError, binascii.Error) as exc:
+            raise SheetsError(
+                f"SERVICE_ACCOUNT_JSON_B64 is not valid base64-encoded JSON: {exc}"
+            ) from exc
+        return service_account.Credentials.from_service_account_info(info, scopes=scopes)
+
+    try:
+        return service_account.Credentials.from_service_account_file(
+            SERVICE_ACCOUNT_FILE, scopes=scopes
+        )
+    except OSError as exc:
+        raise SheetsError(
+            f"could not read the service account key at {SERVICE_ACCOUNT_FILE!r}: {exc}. "
+            f"Set SERVICE_ACCOUNT_JSON_B64 instead when the file is not readable "
+            f"(for example inside a container with uid remapping)."
+        ) from exc
 
 
 def _call(description: str, request_factory):

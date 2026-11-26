@@ -16,7 +16,7 @@ configured in `.env`:
 | `SPAM_RANGE_NAME` | Broadcast recipient list |
 | `TEXTS_RANGE_NAME` | Two-column key/value table of every bot string |
 
-Ranges must be sheet-qualified (`Registration!A:M`), not bare (`A:M`).
+Ranges must be sheet-qualified (`Реєстрація!A1:M1000`), not bare (`A1:M1000`).
 
 `data/` is a cache, not a source of truth: `texts.json` mirrors the texts range
 and `students.csv` mirrors the registration range. Both are regenerated from
@@ -67,10 +67,16 @@ You also need a Google service account:
 
 1. Create one in Google Cloud Console and download its JSON key.
 2. Save it as `service-account.json` (gitignored) and point
-   `SERVICE_ACCOUNT_FILE` at it. Do **not** paste the key into `.env` —
-   python-dotenv cannot read multi-line values and will silently load only the
-   opening brace.
+   `SERVICE_ACCOUNT_FILE` at it. Do **not** paste raw multi-line JSON into
+   `.env` — python-dotenv reads it as the single character `{`. Where a key
+   file is not usable (a container with uid remapping, or a host with no
+   persistent filesystem), set `SERVICE_ACCOUNT_JSON_B64` to the
+   base64-encoded key instead; it takes precedence. `run.sh` does this for you.
 3. Share the spreadsheet with the service account's `client_email` as Editor.
+
+Ranges must be sheet-qualified (`Реєстрація!A1:M1000`). `config.validate()`
+refuses to start otherwise, because an unqualified range silently resolves
+against the spreadsheet's first tab.
 
 ## Running
 
@@ -78,6 +84,19 @@ You also need a Google service account:
 python main.py      # directly
 ./run.sh            # build and run in a container
 ```
+
+`run.sh` stores `data/` in a named Docker volume rather than a bind mount:
+under rootless Docker the host user maps to container uid 0, so a host-owned
+bind mount is unwritable by the image's unprivileged user. To look inside it:
+
+```bash
+docker run --rm -v registration_bot_data:/d alpine ls -la /d
+docker cp registration_bot:/app/data/students.csv .
+```
+
+Note that `docker run --env-file` does **not** strip quotes from values the way
+python-dotenv does, so `ADMIN_IDS="111 222"` arrives with the quotes attached.
+`config._env` strips them, but prefer unquoted values in `.env`.
 
 `config.txt` holds the Ukrainian command descriptions to paste into BotFather.
 
