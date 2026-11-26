@@ -47,7 +47,7 @@ class TestAdminSet:
         monkeypatch.setenv("SUPER_ADMIN_ID", "999")
         reloaded = importlib.reload(config)
         try:
-            assert reloaded.ADMIN_CHAT_IDS == frozenset({111, 222, 999})
+            assert frozenset({111, 222, 999}) == reloaded.ADMIN_CHAT_IDS
             assert reloaded.SUPER_ADMIN_CHAT_ID == 999
         finally:
             importlib.reload(config)
@@ -61,7 +61,7 @@ class TestAdminSet:
         monkeypatch.setenv("SUPER_ADMIN_ID", "")
         reloaded = importlib.reload(config)
         try:
-            assert reloaded.ADMIN_CHAT_IDS == frozenset({111})
+            assert frozenset({111}) == reloaded.ADMIN_CHAT_IDS
             assert reloaded.SUPER_ADMIN_CHAT_ID is None
         finally:
             importlib.reload(config)
@@ -119,6 +119,6 @@ class TestEnvQuoteStripping:
         monkeypatch.setenv("SUPER_ADMIN_ID", "388098248")
         reloaded = importlib.reload(config)
         try:
-            assert reloaded.ADMIN_CHAT_IDS == frozenset({388098248, 307268401})
+            assert frozenset({388098248, 307268401}) == reloaded.ADMIN_CHAT_IDS
         finally:
             importlib.reload(config)

@@ -10,7 +10,7 @@ and people read it. ``models.FIELDS`` governs column *order*, not these labels.
 """
 
 import logging
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import cache
 import sheets
@@ -26,14 +26,14 @@ from models import FIELDS, Student, normalize_id
 logger = logging.getLogger(__name__)
 
 #: Fallback header if a sheet is completely empty.
-DEFAULT_HEADER: List[str] = list(FIELDS)
+DEFAULT_HEADER: list[str] = list(FIELDS)
 
 
 def _looks_like_header(row: Sequence[str]) -> bool:
     return bool(row) and str(row[0]).strip().lower() == "id"
 
 
-def _split_header(rows: Sequence[Sequence[str]]) -> Tuple[List[str], List[List[str]]]:
+def _split_header(rows: Sequence[Sequence[str]]) -> tuple[list[str], list[list[str]]]:
     """Separate a sheet's header row from its data rows.
 
     Blank rows are dropped: the old writers padded ranges with empty rows to
@@ -47,14 +47,14 @@ def _split_header(rows: Sequence[Sequence[str]]) -> Tuple[List[str], List[List[s
     return list(DEFAULT_HEADER), cleaned
 
 
-def _to_students(rows: Sequence[Sequence[str]]) -> List[Student]:
+def _to_students(rows: Sequence[Sequence[str]]) -> list[Student]:
     """Parse sheet rows into Students, keeping going past a bad one.
 
     A row wider than FIELDS is truncated rather than dropped -- losing a
     student outright is worse than losing a trailing column -- but it is logged,
     because it means the configured range has been widened past the schema.
     """
-    students: List[Student] = []
+    students: list[Student] = []
     for index, row in enumerate(rows):
         cells = list(row)
         if len(cells) > len(FIELDS):
@@ -70,17 +70,17 @@ def _to_students(rows: Sequence[Sequence[str]]) -> List[Student]:
     return students
 
 
-def registered_students() -> List[Student]:
-    header, rows = _split_header(sheets.read_range(REGISTRATION_RANGE_NAME))
+def registered_students() -> list[Student]:
+    _header, rows = _split_header(sheets.read_range(REGISTRATION_RANGE_NAME))
     return _to_students(rows)
 
 
-def registration_header() -> List[str]:
+def registration_header() -> list[str]:
     header, _ = _split_header(sheets.read_range(REGISTRATION_RANGE_NAME))
     return header
 
 
-def spam_recipients() -> List[Tuple[str, str]]:
+def spam_recipients() -> list[tuple[str, str]]:
     """``(chat_id, name)`` pairs from the broadcast tab, skipping blank ids."""
     _, rows = _split_header(sheets.read_range(SPAM_RANGE_NAME))
     recipients = []
@@ -93,7 +93,7 @@ def spam_recipients() -> List[Tuple[str, str]]:
     return recipients
 
 
-def find_student(telegram_id: object) -> Optional[Student]:
+def find_student(telegram_id: object) -> Student | None:
     """Look up a student in the registration tab, then the broadcast tab."""
     wanted = normalize_id(telegram_id)
     if not wanted:
@@ -124,7 +124,7 @@ def unregister(telegram_id: object) -> bool:
     if not removed:
         logger.info("no registration found for %s", wanted)
         return False
-    sheets.replace_range(REGISTRATION_RANGE_NAME, [header] + keep)
+    sheets.replace_range(REGISTRATION_RANGE_NAME, [header, *keep])
     cache.write_rows(keep)
     logger.info("removed %d row(s) for %s", removed, wanted)
     return True
@@ -141,7 +141,7 @@ def backup() -> int:
         logger.warning("registration tab is empty; skipping backup")
         return 0
 
-    merged: Dict[str, List[str]] = {}
+    merged: dict[str, list[str]] = {}
     for row in list(reserve_rows) + list(live_rows):
         key = normalize_id(row[0] if row else "")
         if key:
@@ -149,7 +149,7 @@ def backup() -> int:
 
     header = live_header if live_header != DEFAULT_HEADER else reserve_header
     rows = list(merged.values())
-    sheets.replace_range(RESERVE_RANGE_NAME, [header] + rows)
+    sheets.replace_range(RESERVE_RANGE_NAME, [header, *rows])
     logger.info("backed up %d students to the reserve tab", len(rows))
     return len(rows)
 

@@ -1,0 +1,32 @@
+# Explicit rule selection: ruff's defaults change between releases, so CI and a
+# local run would otherwise disagree depending on which version is installed.
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = [
+    "E",    # pycodestyle
+    "W",
+    "F",    # pyflakes
+    "I",    # import sorting
+    "UP",   # pyupgrade: keep annotations modern for the pinned Python
+    "B",    # bugbear
+    "SIM",  # simplify
+    "C4",   # comprehensions
+    "PIE",
+    "EXE",  # shebang/executable-bit mismatches
+    "RUF",
+]
+
+ignore = [
+    # Every user-facing string in this project is Ukrainian, so "ambiguous"
+    # Cyrillic letters are exactly what is intended.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[lint.per-file-ignores]
+# Fakes and fixtures intentionally shadow and redefine.
+"tests/*" = ["E501"]
+

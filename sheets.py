@@ -20,7 +20,7 @@ import logging
 import random
 import re
 import time
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
@@ -35,7 +35,7 @@ from config import (
 
 logger = logging.getLogger(__name__)
 
-Rows = List[List[str]]
+Rows = list[list[str]]
 
 #: Status codes worth retrying: rate limits and transient backend failures.
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -64,7 +64,7 @@ class SheetRange:
     """A parsed ``Sheet!A1:M1000`` reference."""
 
     def __init__(self, sheet: str, start_col: str, start_row: int, end_col: str,
-                 end_row: Optional[int]):
+                 end_row: int | None):
         self.sheet = sheet
         self.start_col = start_col
         self.start_row = start_row
@@ -147,7 +147,7 @@ def _credentials():
 
 def _call(description: str, request_factory):
     """Execute a Sheets request, retrying rate limits and backend errors."""
-    last_error: Optional[Exception] = None
+    last_error: Exception | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             return request_factory().execute()
@@ -232,6 +232,6 @@ def replace_range(range_name: str, rows: Sequence[Sequence[str]]) -> None:
         spreadsheetId=SAMPLE_SPREADSHEET_ID, range=tail, body={}))
 
 
-def read_key_values(range_name: str) -> Dict[str, str]:
+def read_key_values(range_name: str) -> dict[str, str]:
     """Read a two-column key/value range (the texts tab)."""
     return {row[0]: row[1] for row in read_range(range_name) if len(row) >= 2 and row[0]}

@@ -9,20 +9,20 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 STATE_PATH = Path("data/state.json")
 
-DEFAULTS: Dict[str, Any] = {"registration_closed": False}
+DEFAULTS: dict[str, Any] = {"registration_closed": False}
 
 
-def _resolve(path: Optional[Union[str, Path]]) -> Path:
+def _resolve(path: str | Path | None) -> Path:
     return Path(path) if path is not None else STATE_PATH
 
 
-def _load(path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+def _load(path: str | Path | None = None) -> dict[str, Any]:
     resolved = _resolve(path)
     try:
         with open(resolved, encoding="UTF-8") as handle:
@@ -40,7 +40,7 @@ def _load(path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     return state
 
 
-def _save(state: Dict[str, Any], path: Optional[Union[str, Path]] = None) -> None:
+def _save(state: dict[str, Any], path: str | Path | None = None) -> None:
     resolved = _resolve(path)
     os.makedirs(resolved.parent, exist_ok=True)
     tmp = resolved.with_suffix(".json.tmp")
@@ -49,11 +49,11 @@ def _save(state: Dict[str, Any], path: Optional[Union[str, Path]] = None) -> Non
     os.replace(tmp, resolved)
 
 
-def registration_is_closed(path: Optional[Union[str, Path]] = None) -> bool:
+def registration_is_closed(path: str | Path | None = None) -> bool:
     return bool(_load(path).get("registration_closed", False))
 
 
-def set_registration_closed(closed: bool, path: Optional[Union[str, Path]] = None) -> None:
+def set_registration_closed(closed: bool, path: str | Path | None = None) -> None:
     state = _load(path)
     state["registration_closed"] = bool(closed)
     _save(state, path)

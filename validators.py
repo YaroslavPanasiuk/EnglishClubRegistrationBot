@@ -7,14 +7,13 @@ all of which were rejected without a word.
 """
 
 import re
-from typing import Optional
 
 #: Ukrainian country code, stored without a leading "+" to match the sheet.
 COUNTRY_CODE = "380"
 NATIONAL_NUMBER_LENGTH = 9  # digits after the country code
 
 
-def normalize_phone(raw: str) -> Optional[str]:
+def normalize_phone(raw: str) -> str | None:
     """Return a ``380XXXXXXXXX`` phone number, or None if it cannot be read.
 
     Accepts the forms people actually type: an international prefix (``+380``,
@@ -42,7 +41,7 @@ def normalize_phone(raw: str) -> Optional[str]:
     return COUNTRY_CODE + national
 
 
-def normalize_name(raw: str) -> Optional[str]:
+def normalize_name(raw: str) -> str | None:
     """Return a tidied "first last" name, or None if it is not two words.
 
     The original check tested that the second word contained a word character,

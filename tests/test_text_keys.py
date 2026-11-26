@@ -94,7 +94,7 @@ def test_gendered_text_pairs_are_both_present(mirror):
     stems = {
         key.rsplit("_", 1)[0]
         for key in mirror
-        if key.endswith("_MALE") or key.endswith("_FEMALE")
+        if key.endswith(("_MALE", "_FEMALE"))
     }
     incomplete = [
         stem for stem in sorted(stems)

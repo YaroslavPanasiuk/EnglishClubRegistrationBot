@@ -16,8 +16,8 @@ old schema is still readable.
 import csv
 import logging
 import os
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Union
 
 from models import FIELDS, Student, normalize_id
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 CACHE_PATH = Path("data/students.csv")
 
 
-def _resolve(path: Optional[Union[str, Path]]) -> Path:
+def _resolve(path: str | Path | None) -> Path:
     """Resolve CACHE_PATH at call time so reassigning it takes effect."""
     return Path(path) if path is not None else CACHE_PATH
 
@@ -40,11 +40,11 @@ def _looks_like_header(row: Sequence[str]) -> bool:
     return bool(row) and row[0].strip().lower() == "id"
 
 
-def read_students(path: Optional[Union[str, Path]] = None) -> List[Student]:
+def read_students(path: str | Path | None = None) -> list[Student]:
     path = _resolve(path)
     if not os.path.exists(path):
         return []
-    students: List[Student] = []
+    students: list[Student] = []
     try:
         with open(path, newline="", encoding="UTF-8") as handle:
             for line_no, row in enumerate(csv.reader(handle), start=1):
@@ -62,7 +62,7 @@ def read_students(path: Optional[Union[str, Path]] = None) -> List[Student]:
     return students
 
 
-def write_students(students: Iterable[Student], path: Optional[Union[str, Path]] = None) -> None:
+def write_students(students: Iterable[Student], path: str | Path | None = None) -> None:
     """Replace the cache. Written via a temp file so a crash cannot truncate it."""
     path = _resolve(path)
     os.makedirs(path.parent, exist_ok=True)
@@ -75,7 +75,7 @@ def write_students(students: Iterable[Student], path: Optional[Union[str, Path]]
     os.replace(tmp, path)
 
 
-def write_rows(rows: Iterable[Sequence[str]], path: Optional[Union[str, Path]] = None) -> None:
+def write_rows(rows: Iterable[Sequence[str]], path: str | Path | None = None) -> None:
     """Replace the cache from positional rows (e.g. straight off the sheet).
 
     Blank rows are dropped: the sheet writers pad their ranges with empty rows
@@ -91,7 +91,7 @@ def write_rows(rows: Iterable[Sequence[str]], path: Optional[Union[str, Path]] =
     write_students(students, path)
 
 
-def append_student(student: Student, path: Optional[Union[str, Path]] = None) -> None:
+def append_student(student: Student, path: str | Path | None = None) -> None:
     path = _resolve(path)
     exists = os.path.exists(path)
     os.makedirs(path.parent, exist_ok=True)
@@ -102,7 +102,7 @@ def append_student(student: Student, path: Optional[Union[str, Path]] = None) ->
         writer.writerow(student.to_row())
 
 
-def find_student(telegram_id: object, path: Optional[Union[str, Path]] = None) -> Optional[Student]:
+def find_student(telegram_id: object, path: str | Path | None = None) -> Student | None:
     path = _resolve(path)
     wanted = normalize_id(telegram_id)
     if not wanted:

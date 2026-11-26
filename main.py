@@ -1,20 +1,29 @@
 import asyncio
-from datetime import datetime, time as dtime
-from zoneinfo import ZoneInfo
 import logging
 import os
 import traceback
+from datetime import datetime
+from datetime import time as dtime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, CallbackQueryHandler, \
-    ConversationHandler, ContextTypes, PicklePersistence
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    PicklePersistence,
+    filters,
+)
 
+import config
 import state
 import store
-import config
 from config import ADMIN_CHAT_IDS, BOT_TOKEN, SUPER_ADMIN_CHAT_ID, TIMEZONE
 from keyboards import exact_match, inline_keyboard, menu_markup, reply_keyboard
 from models import row_from_user_data
@@ -148,7 +157,7 @@ async def ask_visited(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def specify_visited(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data['visited'] = update.message.text
     context.user_data['specified_visited'] = get_default_visited_text(context.user_data['sex'])
-    if not (context.user_data['visited'] == get_text('YES')):
+    if context.user_data['visited'] != get_text('YES'):
         return await ask_how_come(update, context)
     button_names = get_list('OUR_EVENTS')
     keyboard = inline_keyboard(button_names, range(len(button_names)), 2)
@@ -177,10 +186,7 @@ async def button_how_come(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if button.callback_data == answer:
                     # Toggle the checkmark for the clicked button
                     words = button.text.split()
-                    if words[-1] == '✅':
-                        new_text = button.text[:-2]
-                    else:
-                        new_text = button.text + ' ✅'
+                    new_text = button.text[:-2] if words[-1] == '✅' else button.text + ' ✅'
                     new_button = InlineKeyboardButton(text=new_text, callback_data=button.callback_data)
                 else:
                     new_button = button
@@ -308,7 +314,7 @@ async def _copy_with_retry(bot, chat_id: int, from_chat_id: int, message_id: int
     RetryAfter was not caught before, so a large broadcast simply dropped the
     messages that tripped the rate limit.
     """
-    for attempt in range(3):
+    for _attempt in range(3):
         try:
             await bot.copy_message(chat_id=chat_id, from_chat_id=from_chat_id,
                                    message_id=message_id)
@@ -405,7 +411,8 @@ async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def send_location(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('LOCATION'), parse_mode=ParseMode.HTML)
+    await context.bot.send_message(chat_id=update.effective_chat.id,
+                                   text=get_text('LOCATION'), parse_mode=ParseMode.HTML)
 
 
 async def send_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -421,7 +428,8 @@ async def send_tutor_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def send_about_us(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('ABOUT_US'), parse_mode=ParseMode.HTML)
+    await context.bot.send_message(chat_id=update.effective_chat.id,
+                                   text=get_text('ABOUT_US'), parse_mode=ParseMode.HTML)
 
 
 async def send_connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -479,7 +487,7 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
             await context.bot.send_message(chat_id=chat, text=get_text('UNEXPECTED_ERROR'))
         except TelegramError:
             logger.warning("could not notify chat %s about the error", chat)
-    if SUPER_ADMIN_CHAT_ID and SUPER_ADMIN_CHAT_ID != chat:
+    if SUPER_ADMIN_CHAT_ID and chat != SUPER_ADMIN_CHAT_ID:
         try:
             await context.bot.send_message(
                 chat_id=SUPER_ADMIN_CHAT_ID,

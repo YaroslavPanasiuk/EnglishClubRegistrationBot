@@ -11,8 +11,8 @@ parsed once into a module-level dict; call ``reload()`` after rewriting the file
 import json
 import logging
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ TEXTS_PATH = Path("data/texts.json")
 #: exist only so a newly added string does not surface as a "[KEY]" placeholder
 #: in chat before someone adds the row. Add the row, and the fallback is
 #: ignored -- these two are placeholder wording and want a native review.
-FALLBACKS: Dict[str, str] = {
+FALLBACKS: dict[str, str] = {
     "INVALID_PHONE": (
         "Не вдалося розпізнати номер телефону. "
         "Введи його у форматі 380XXXXXXXXX або 0XXXXXXXXX."
@@ -34,11 +34,11 @@ FALLBACKS: Dict[str, str] = {
     ),
 }
 
-_texts: Dict[str, str] = {}
+_texts: dict[str, str] = {}
 _loaded = False
 
 
-def reload(path: Optional[Path] = None) -> bool:
+def reload(path: Path | None = None) -> bool:
     """Re-read the texts file into the cache. Returns True if anything loaded.
 
     A missing or corrupt file leaves the previous cache in place: a failed
@@ -74,7 +74,7 @@ def reload(path: Optional[Path] = None) -> bool:
     return bool(_texts)
 
 
-def save(mapping: Mapping[str, str], path: Optional[Path] = None) -> None:
+def save(mapping: Mapping[str, str], path: Path | None = None) -> None:
     """Persist texts fetched from the spreadsheet, then refresh the cache."""
     path = Path(path) if path is not None else TEXTS_PATH
     os.makedirs(path.parent, exist_ok=True)
@@ -102,7 +102,7 @@ def get_text(key: str) -> str:
     return f"[{key}]"
 
 
-def get_list(key: str) -> List[str]:
+def get_list(key: str) -> list[str]:
     """Split a multiple-choice cell into its options.
 
     Option sets (universities, courses, English levels, ...) are stored as a

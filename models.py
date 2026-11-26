@@ -12,8 +12,9 @@ matching the sheet. Reordering any handler silently wrote answers into the
 wrong columns. Build rows with ``row_from_user_data`` instead.
 """
 
-from dataclasses import dataclass, asdict
-from typing import Any, Dict, List, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from typing import Any
 
 FIELDS: tuple[str, ...] = (
     "id",
@@ -83,13 +84,15 @@ class Student:
             )
         padded = [normalize_id(v) if i == 0 else _as_text(v) for i, v in enumerate(values)]
         padded.extend([""] * (len(FIELDS) - len(padded)))
-        return cls(**dict(zip(FIELDS, padded)))
+        # strict: padded is padded to exactly len(FIELDS) above, so a mismatch
+        # here would mean the schema and the padding have drifted apart.
+        return cls(**dict(zip(FIELDS, padded, strict=True)))
 
-    def to_row(self) -> List[str]:
+    def to_row(self) -> list[str]:
         """Positional row matching COLUMN_SPAN, ready for the Sheets API."""
         return [getattr(self, field) for field in FIELDS]
 
-    def to_dict(self) -> Dict[str, str]:
+    def to_dict(self) -> dict[str, str]:
         return asdict(self)
 
 
@@ -103,7 +106,7 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
-def row_from_user_data(user_data: Mapping[str, Any]) -> List[str]:
+def row_from_user_data(user_data: Mapping[str, Any]) -> list[str]:
     """Project collected answers onto FIELDS order.
 
     Raises on missing answers instead of shifting the remaining ones left by a

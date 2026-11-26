@@ -6,7 +6,7 @@ metacharacters.
 """
 
 import re
-from typing import List, Sequence
+from collections.abc import Sequence
 
 from telegram import (
     InlineKeyboardButton,
@@ -28,7 +28,7 @@ MENU_BUTTON_KEYS = (
 )
 
 
-def chunk(items: Sequence[str], columns: int = 1) -> List[List[str]]:
+def chunk(items: Sequence[str], columns: int = 1) -> list[list[str]]:
     """Split ``items`` into rows of at most ``columns``.
 
     The previous implementation appended the remainder row unconditionally, so
@@ -50,7 +50,9 @@ def inline_keyboard(
 ) -> InlineKeyboardMarkup:
     if len(labels) != len(callbacks):
         raise ValueError(f"got {len(labels)} labels but {len(callbacks)} callbacks")
-    pairs = list(zip(labels, [str(c) for c in callbacks]))
+    # strict: the lengths are checked above, so a mismatch is a logic error
+    # rather than something to silently truncate.
+    pairs = list(zip(labels, [str(c) for c in callbacks], strict=True))
     rows = [
         [InlineKeyboardButton(label, callback_data=data) for label, data in row]
         for row in chunk(pairs, columns)

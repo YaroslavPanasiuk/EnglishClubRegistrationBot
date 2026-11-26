@@ -80,4 +80,4 @@ def test_find_student_rejects_a_blank_id(tmp_path):
 def test_write_is_atomic_and_leaves_no_temp_file(tmp_path):
     path = tmp_path / "students.csv"
     cache.write_students([Student.from_row(["1", "Ivan"])], path)
-    assert list(p.name for p in tmp_path.iterdir()) == ["students.csv"]
+    assert [p.name for p in tmp_path.iterdir()] == ["students.csv"]

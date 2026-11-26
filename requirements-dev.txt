@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest==8.3.3
-ruff==0.7.4
+# Pinned: ruff's default rule set changes between releases, and ruff.toml
+# selects rules explicitly so CI and a local run agree.
+ruff==0.17.6
