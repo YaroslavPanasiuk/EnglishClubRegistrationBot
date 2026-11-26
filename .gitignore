@@ -1,4 +1,19 @@
-config.txt
+# Secrets. Never commit these.
 .env
-.idea
-venv
+credentials.json
+token.json
+service-account*.json
+*-sa.json
+
+# Runtime state: the local sheet cache (contains personal data), the texts
+# mirror, and conversation persistence. All regenerated from the spreadsheet.
+data/
+
+# Local environment
+venv/
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/

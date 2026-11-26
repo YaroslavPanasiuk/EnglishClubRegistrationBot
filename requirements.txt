@@ -1,9 +1,13 @@
+# Pinned direct dependencies only. Transitive pins (google-api-core,
+# googleapis-common-protos, urllib3) were removed: pinning them alongside their
+# parents is what makes resolution conflict on every upgrade.
+#
+# pandas/numpy are gone -- they were used only to read rows, filter one out, and
+# deduplicate by id, which removes a from-source numpy build on Alpine.
+# requests and google-auth-oauthlib went with the hand-rolled REST layer and the
+# user OAuth flow respectively.
+python-telegram-bot[job-queue]==20.7
 google-api-python-client==2.130.0
-google-auth-oauthlib==1.2.0
-python-telegram-bot==20.7
-python-telegram-bot[job-queue]
-google-api-core==2.15.0
-googleapis-common-protos==1.63.0
-pandas==2.2.3
-urllib3==2.2.1
+google-auth==2.29.0
+pytz==2024.1
 python-dotenv==1.0.1
