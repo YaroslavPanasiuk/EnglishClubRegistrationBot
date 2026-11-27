@@ -169,16 +169,20 @@ def get_options(key: str) -> list[tuple[str, str]]:
 def refresh_if_stale() -> bool:
     """Reload when the config database reports a newer version.
 
-    This is how an edit in the web UI reaches a running bot. Returns True if a
-    reload happened.
+    This is how an edit in the web UI reaches a running bot.
+
+    Returns True only when an already-loaded configuration was replaced. A
+    first load is not an edit, and reporting it as one sends whoever reads the
+    log on startup looking for a change nobody made.
     """
     if not configstore.exists():
         return False
     current = configstore.config_version()
     if _loaded and current == _version:
         return False
+    was_loaded = _loaded
     reload()
-    return True
+    return was_loaded
 
 
 def known_keys() -> frozenset[str]:

@@ -236,6 +236,16 @@ class TestDatabaseBacked:
         assert texts.refresh_if_stale() is True
         assert texts.get_text("MENU") == "друге"
 
+    def test_a_first_load_is_not_reported_as_an_edit(self, isolated_cache, db):
+        """The bot logs the return value; startup is not a change to announce."""
+        import configstore
+
+        configstore.set_text("MENU", "перше", "tester")
+        texts._loaded = False
+        texts._version = None
+        assert texts.refresh_if_stale() is False
+        assert texts.get_text("MENU") == "перше"
+
     def test_refresh_if_stale_is_a_no_op_when_nothing_changed(self, isolated_cache, db):
         import configstore
 
