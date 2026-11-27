@@ -533,11 +533,24 @@ MENU_HANDLERS = (
 )
 
 
-def main():
+def configure_logging() -> None:
+    """Set up logging, and silence libraries that leak or spam.
+
+    httpx logs the full URL of every request at INFO, and python-telegram-bot
+    puts the bot token in the URL path -- so the token was being written in
+    clear text to the container log on every single getUpdates poll, several
+    times a minute. apscheduler is merely noisy.
+    """
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
     )
+    for noisy in ("httpx", "httpcore", "apscheduler", "googleapiclient.discovery_cache"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def main():
+    configure_logging()
     logger.info("starting up")
 
     try:

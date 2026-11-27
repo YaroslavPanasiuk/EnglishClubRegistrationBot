@@ -183,3 +183,42 @@ class TestChunkLines:
 
     def test_a_single_overlong_line_is_still_emitted(self):
         assert list(main._chunk_lines(["x" * 50], 10)) == ["x" * 50]
+
+
+class TestLoggingConfiguration:
+    """The bot token appears in every httpx request URL that PTB makes.
+
+    At INFO level httpx wrote it in clear text to the container log on every
+    getUpdates poll, several times a minute.
+    """
+
+    def test_token_bearing_loggers_are_quietened(self):
+        import logging
+
+        main.configure_logging()
+        for name in ("httpx", "httpcore"):
+            assert logging.getLogger(name).level >= logging.WARNING, (
+                f"{name} at INFO logs request URLs, which contain the bot token"
+            )
+
+    def test_our_own_loggers_are_not_quietened(self):
+        """The project's own loggers must keep inheriting the root level.
+
+        Asserting an effective level here would only test pytest's own logging
+        setup: basicConfig is a no-op once handlers exist, which they do under
+        pytest. What configure_logging actually controls is which loggers get an
+        explicit override, so that is what is checked.
+        """
+        import logging
+
+        main.configure_logging()
+        for name in ("main", "store", "sheets", "texts", "cache", "state"):
+            assert logging.getLogger(name).level == logging.NOTSET, (
+                f"{name} should inherit the root level, not carry an override"
+            )
+
+    def test_noisy_scheduler_is_quietened(self):
+        import logging
+
+        main.configure_logging()
+        assert logging.getLogger("apscheduler").level >= logging.WARNING
