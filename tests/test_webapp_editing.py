@@ -302,6 +302,47 @@ class TestReverting:
         assert signed_in.get("/edit/ASK_NAME?revert=99999").status_code == 404
 
 
+class TestTheCommandsPage:
+    def test_lists_every_command_the_bot_answers(self, signed_in):
+        body = signed_in.get("/commands").text
+        for command in registry.COMMANDS:
+            assert command.slash in body, f"{command.slash} is missing"
+
+    def test_explains_each_one(self, signed_in):
+        body = signed_in.get("/commands").text
+        for command in registry.COMMANDS:
+            assert command.summary_uk in body
+            assert command.detail_uk[:60] in body
+
+    def test_separates_the_admin_commands_from_the_public_ones(self, signed_in):
+        body = signed_in.get("/commands").text
+        admin_at = body.index("Команди для адміністраторів")
+        public_at = body.index("Команди, доступні всім")
+        assert admin_at < body.index("/spam_message") < public_at
+        assert public_at < body.index("/restart_registration")
+
+    def test_warns_about_the_commands_that_destroy_or_send(self, signed_in):
+        body = signed_in.get("/commands").text
+        for name in ("restart_registration", "spam_message"):
+            assert registry.BY_COMMAND[name].caution_uk in body
+        assert "command__caution" in body
+
+    def test_says_how_many_admins_can_use_them(self, signed_in):
+        from config import ADMIN_CHAT_IDS
+
+        assert str(len(ADMIN_CHAT_IDS)) in signed_in.get("/commands").text
+
+    def test_is_reachable_from_every_page(self, signed_in):
+        for path in ("/", "/history", "/edit/ASK_NAME"):
+            assert 'href="/commands"' in signed_in.get(path).text
+
+    def test_offers_no_way_to_edit_the_list(self, signed_in):
+        """Commands live in the bot's code; the page must not imply otherwise."""
+        body = signed_in.get("/commands").text
+        assert "<form" not in body
+        assert "/edit/" not in body
+
+
 class TestTheHistoryReadsAsProse:
     def test_a_list_change_shows_its_options_not_a_json_array(self, signed_in):
         save(signed_in, "COURSES", "Школяр\n1\n2")

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% set active = 'commands' %}
+{% block title %}Команди{% endblock %}
+
+{% block content %}
+<section class="opening">
+  <p class="opening__cue">Що бот зробить на вашу команду</p>
+  <div class="opening__line">Команду пишуть у чаті з ботом — просто як звичайне
+повідомлення, разом зі скісною рискою на початку.</div>
+</section>
+
+<nav class="jump">
+  <a href="#admin">Для адміністраторів</a>
+  <a href="#everyone">Доступні всім</a>
+</nav>
+
+<section class="group" id="admin">
+  <h2 class="group__title">Команди для адміністраторів</h2>
+  <p class="group__help">
+    Працюють лише у чатах {{ admin_count }} адміністраторів зі списку
+    <code>ADMIN_IDS</code>. Усім іншим бот на них не відповідає — людина не
+    дізнається, що така команда існує.
+  </p>
+
+  <div class="commands">
+    {% for command in admin_commands %}
+    <article class="command" id="{{ command.name }}">
+      <h3 class="command__name"><code>{{ command.slash }}</code></h3>
+      <p class="command__summary">{{ command.summary_uk }}</p>
+      <p class="command__detail">{{ command.detail_uk }}</p>
+      {% if command.caution_uk %}
+      <p class="command__caution">{{ command.caution_uk }}</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="group" id="everyone">
+  <h2 class="group__title">Команди, доступні всім</h2>
+  <p class="group__help">
+    Їх може написати будь-хто, зокрема й ви. Варто знати, що саме станеться,
+    якщо студент попросить про допомогу.
+  </p>
+
+  <div class="commands">
+    {% for command in public_commands %}
+    <article class="command" id="{{ command.name }}">
+      <h3 class="command__name"><code>{{ command.slash }}</code></h3>
+      <p class="command__summary">{{ command.summary_uk }}</p>
+      <p class="command__detail">{{ command.detail_uk }}</p>
+      {% if command.caution_uk %}
+      <p class="command__caution">{{ command.caution_uk }}</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<p class="footnote">
+  Тексти, якими бот відповідає на ці команди, можна змінити на сторінці
+  <a href="/">Тексти</a>. Сам перелік команд задано в коді бота — якщо потрібна
+  нова команда, це зміна в коді.
+</p>
+{% endblock %}

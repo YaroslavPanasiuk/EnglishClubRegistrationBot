@@ -496,3 +496,50 @@ code { font-family: var(--mono); font-size: 0.78em; }
   color: var(--slate);
   font-size: 0.8rem;
 }
+
+/* --------------------------------------------------------------- commands -- */
+
+.commands { display: flex; flex-direction: column; }
+
+.command {
+  max-width: var(--measure);
+  padding: 1.6rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.command:last-child { border-bottom: 1px solid var(--rule); }
+
+/* The command itself is the thing being looked up, so it leads. */
+.command__name { margin: 0 0 0.3rem; font-size: 1rem; font-weight: 400; }
+
+.command__name code {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ochre);
+}
+
+.command__summary { margin: 0 0 0.6rem; font-weight: 700; }
+
+.command__detail {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+.command__caution {
+  margin: 0.8rem 0 0;
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--danger);
+  color: #6f1f1f;
+  font-size: 0.92rem;
+}
+
+.footnote {
+  max-width: var(--measure);
+  margin: 3rem 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+  color: var(--slate);
+  font-size: 0.9rem;
+}

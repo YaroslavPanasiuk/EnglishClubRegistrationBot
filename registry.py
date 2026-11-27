@@ -446,6 +446,125 @@ LIST_KEYS: frozenset[str] = frozenset(f.key for f in FIELDS if f.is_list)
 LEGACY_LIST_SEPARATOR = ";"
 
 
+@dataclass(frozen=True, slots=True)
+class Command:
+    """A slash command the bot answers, described for whoever has to use it.
+
+    These are facts about the code, not configuration: a command exists because
+    a ``CommandHandler`` is registered for it in ``main.py``. They are described
+    here so the config UI can show an admin what the bot can do, and
+    ``tests/test_commands.py`` checks the two sides against each other --
+    ``config.txt`` drifted out of date precisely because nothing compared it
+    with the handlers.
+    """
+
+    name: str                 # without the leading slash
+    summary_uk: str           # one line: what it is for
+    detail_uk: str            # what actually happens when it runs
+    admin_only: bool = False
+    #: Shown as a warning. For anything that destroys data or reaches students.
+    caution_uk: str = ""
+
+    @property
+    def slash(self) -> str:
+        return f"/{self.name}"
+
+
+COMMANDS: tuple[Command, ...] = (
+    # --------------------------------------------------------------- admins --
+    Command(
+        "spam_message",
+        "Розсилка повідомлення",
+        "Бот показує список отримувачів із вкладки «Users to spam» і чекає на "
+        "повідомлення. Наступне повідомлення, яке ви надішлете, буде скопійоване "
+        "кожному з них — саме так, як ви його надіслали, разом із фото, "
+        "форматуванням і кнопками. Кожні 25 отримувачів бот звітує про прогрес, "
+        "а в кінці — скільки доставлено і кому не вдалося (заблокували бота, "
+        "ніколи не починали з ним діалог тощо).",
+        admin_only=True,
+        caution_uk="Повідомлення йде справжнім людям і його не можна відкликати. "
+                   "Скасувати розсилку після початку можна лише командою /cancel.",
+    ),
+    Command(
+        "cancel",
+        "Припинити розсилку",
+        "Виходить із розсилки, розпочатої командою /spam_message. Поза розсилкою "
+        "команда нічого не робить.",
+        admin_only=True,
+        caution_uk="Повідомлення, які бот уже встиг надіслати, залишаються "
+                   "надісланими.",
+    ),
+    Command(
+        "close_registration",
+        "Закрити реєстрацію",
+        "Нові студенти у відповідь на кнопку «Зареєструватись» побачать "
+        "повідомлення про те, що реєстрація закрита. Ті, хто вже почав "
+        "заповнювати анкету, зможуть її завершити. Прапорець зберігається на "
+        "диску, тож перезапуск бота його не скидає.",
+        admin_only=True,
+    ),
+    Command(
+        "open_registration",
+        "Відкрити реєстрацію",
+        "Скасовує /close_registration: бот знову приймає нові анкети.",
+        admin_only=True,
+    ),
+    Command(
+        "list_jobs",
+        "Показати заплановані завдання",
+        "Перелічує завдання планувальника та час їхнього наступного запуску: дві "
+        "щоденні перевірки працездатності (09:00 і 21:00 за Києвом) і перечитування "
+        "налаштувань кожні 15 секунд. Корисно, щоб переконатися, що бот не завис.",
+        admin_only=True,
+    ),
+    Command(
+        "restart_bot",
+        "Перезапустити бота",
+        "Бот коректно завершує роботу, а контейнер піднімає його знову за кілька "
+        "секунд. Незавершені реєстрації збережені на диску й продовжуються з того "
+        "самого місця. Щоб змінити тексти, перезапуск не потрібен — бот перечитує "
+        "налаштування сам протягом 15 секунд.",
+        admin_only=True,
+        caution_uk="Кілька секунд бот не відповідатиме нікому, зокрема студентам, "
+                   "які саме заповнюють анкету.",
+    ),
+    # ------------------------------------------------------------- everyone --
+    Command(
+        "start",
+        "Почати з ботом",
+        "Надсилає привітання і кнопку «Зареєструватись». Це те, що бачить людина, "
+        "яка щойно відкрила бота.",
+    ),
+    Command(
+        "menu",
+        "Показати меню",
+        "Надсилає підпис меню і кнопки: розклад, локація, співбесіда, про нас та "
+        "інші.",
+    ),
+    Command(
+        "restart_registration",
+        "Перезаповнити анкету",
+        "Видаляє відповіді людини з таблиці реєстрації й пропонує зареєструватися "
+        "знову. Для студента, який помилився у своїх даних, це єдиний спосіб їх "
+        "виправити.",
+        caution_uk="Рядок студента видаляється з таблиці. Бот не може його "
+                   "повернути — відновити дані можна лише з вкладки «Reserve» або "
+                   "з резервної копії.",
+    ),
+)
+
+#: Commands by name, for tests and lookups.
+BY_COMMAND: dict[str, Command] = {c.name: c for c in COMMANDS}
+
+
+def admin_commands() -> list[Command]:
+    return [c for c in COMMANDS if c.admin_only]
+
+
+def public_commands() -> list[Command]:
+    return [c for c in COMMANDS if not c.admin_only]
+
+
 def get(key: str) -> Field | None:
     return BY_KEY.get(key)
 

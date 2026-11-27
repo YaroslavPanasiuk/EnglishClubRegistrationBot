@@ -282,6 +282,28 @@ async def index(request: Request, admin: SignedIn, saved: str | None = None):
     )
 
 
+@app.get("/commands", response_class=HTMLResponse)
+async def commands(request: Request, admin: SignedIn):
+    """What the bot can be told to do.
+
+    Read-only, and deliberately so: a command exists because a handler is
+    registered for it, which is a change in the bot's code rather than in its
+    configuration.
+    """
+    from config import ADMIN_CHAT_IDS
+
+    return templates.TemplateResponse(
+        request,
+        "commands.html",
+        {
+            "admin": admin,
+            "admin_commands": registry.admin_commands(),
+            "public_commands": registry.public_commands(),
+            "admin_count": len(ADMIN_CHAT_IDS),
+        },
+    )
+
+
 @app.get("/history", response_class=HTMLResponse)
 async def history(request: Request, admin: SignedIn):
     raw = configstore.audit_log(limit=200) if configstore.exists() else []

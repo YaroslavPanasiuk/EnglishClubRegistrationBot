@@ -13,6 +13,7 @@
   <a class="bar__home" href="/">Налаштування бота</a>
   <nav class="bar__nav">
     <a href="/" {% if active == 'config' %}aria-current="page"{% endif %}>Тексти</a>
+    <a href="/commands" {% if active == 'commands' %}aria-current="page"{% endif %}>Команди</a>
     <a href="/history" {% if active == 'history' %}aria-current="page"{% endif %}>Зміни</a>
     <a href="/export.json">Резервна копія</a>
   </nav>
