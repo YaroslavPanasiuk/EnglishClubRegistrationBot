@@ -24,10 +24,12 @@ from telegram.ext import (
 import config
 import state
 import store
+import texts
+from botfilters import TextEquals
 from config import ADMIN_CHAT_IDS, BOT_TOKEN, SUPER_ADMIN_CHAT_ID, TIMEZONE
-from keyboards import exact_match, inline_keyboard, menu_markup, reply_keyboard
+from keyboards import inline_keyboard, menu_markup, reply_keyboard
 from models import row_from_user_data
-from texts import get_list, get_text
+from texts import get_list, get_options, get_text
 from validators import normalize_name, normalize_phone
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,12 @@ MAX_MESSAGE_LENGTH = 3500
 BROADCAST_PROGRESS_EVERY = 25
 #: Pause between broadcast sends, to stay under Telegram's rate limit.
 BROADCAST_DELAY_SECONDS = 0.5
+#: Callback data for an event button is this prefix plus the option's stable id,
+#: so reordering the list cannot repoint a keyboard already sitting in a chat.
+EVENT_CALLBACK_PREFIX = 'ev:'
+EVENT_CALLBACK_PATTERN = r'^(next|ev:[0-9a-f]+)$'
+#: How often to check whether the configuration has been edited.
+CONFIG_POLL_SECONDS = 15
 
 
 def get_default_visited_text(sex: str) -> str:
@@ -159,8 +167,12 @@ async def specify_visited(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data['specified_visited'] = get_default_visited_text(context.user_data['sex'])
     if context.user_data['visited'] != get_text('YES'):
         return await ask_how_come(update, context)
-    button_names = get_list('OUR_EVENTS')
-    keyboard = inline_keyboard(button_names, range(len(button_names)), 2)
+    options = get_options('OUR_EVENTS')
+    keyboard = inline_keyboard(
+        [label for _, label in options],
+        [f'{EVENT_CALLBACK_PREFIX}{option_id}' for option_id, _ in options],
+        2,
+    )
     buttons = list(keyboard.inline_keyboard)
     buttons.append([InlineKeyboardButton(text=get_text('INPUT_EVENTS'), callback_data='next')])
     await context.bot.send_message(chat_id=update.effective_chat.id, text=get_text('SPECIFY_VISITED'),
@@ -466,6 +478,19 @@ async def _shutdown(application) -> None:
     application.stop_running()
 
 
+async def reload_config_if_changed(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Pick up configuration edits without a restart.
+
+    The bot polls the store's version counter rather than being signalled, so
+    neither container needs to know the other is running.
+    """
+    try:
+        if texts.refresh_if_stale():
+            logger.info("configuration reloaded after an edit")
+    except Exception:
+        logger.exception("could not reload the configuration")
+
+
 async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
     if not SUPER_ADMIN_CHAT_ID:
         return
@@ -587,14 +612,21 @@ def main():
     if job_queue:
         job_queue.run_daily(send_daily_reminder, time=local_time(9, 0), days=tuple(range(7)))
         job_queue.run_daily(send_daily_reminder, time=local_time(21, 0), days=tuple(range(7)))
+        job_queue.run_repeating(
+            reload_config_if_changed,
+            interval=CONFIG_POLL_SECONDS,
+            first=CONFIG_POLL_SECONDS,
+            name="reload_config_if_changed",
+        )
         logger.info("daily heartbeats scheduled for 09:00 and 21:00 %s", TIMEZONE)
+        logger.info("watching for configuration edits every %ds", CONFIG_POLL_SECONDS)
     else:
         logger.warning("no job queue available; daily heartbeats are disabled")
 
     application.add_handler(CommandHandler('start', start_command))
     application.add_handler(CommandHandler('menu', show_menu))
     for text_key, handler in MENU_HANDLERS:
-        application.add_handler(MessageHandler(filters.Regex(exact_match(text_key)), handler))
+        application.add_handler(MessageHandler(TextEquals(text_key), handler))
 
     send_spam_conversation_handler = ConversationHandler(
         entry_points=[CommandHandler('spam_message', spam_message)],
@@ -606,7 +638,7 @@ def main():
     )
 
     register_conversation_handler = ConversationHandler(
-        entry_points=[MessageHandler(filters.Regex(exact_match('REGISTRATION_BUTTON')), ask_name)],
+        entry_points=[MessageHandler(TextEquals('REGISTRATION_BUTTON'), ask_name)],
         states={
             ENTER_PHONE: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_phone)],
             ENTER_SEX: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_sex)],
@@ -615,7 +647,7 @@ def main():
             ENTER_VISITED: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_visited)],
             SPECIFY_VISITED: [MessageHandler(filters.TEXT & (~ filters.COMMAND), specify_visited)],
             ENTER_HOW_COME: [
-                CallbackQueryHandler(button_how_come, pattern='next|\\d'),
+                CallbackQueryHandler(button_how_come, pattern=EVENT_CALLBACK_PATTERN),
                 MessageHandler(filters.TEXT & (~ filters.COMMAND), specified_visited_typed),
             ],
             ENTER_ENGLISH_LEVEL: [MessageHandler(filters.TEXT & (~ filters.COMMAND), ask_english_level)],

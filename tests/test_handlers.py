@@ -20,9 +20,12 @@ class FakeBot:
     def __init__(self):
         self.sent = []
         self.copied = []
+        self.markups = []
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent.append((chat_id, text))
+        if kwargs.get("reply_markup") is not None:
+            self.markups.append(kwargs["reply_markup"])
 
     async def copy_message(self, chat_id, from_chat_id, message_id):
         self.copied.append(chat_id)
@@ -222,3 +225,94 @@ class TestLoggingConfiguration:
 
         main.configure_logging()
         assert logging.getLogger("apscheduler").level >= logging.WARNING
+
+
+class TestEventPickerCallbacks:
+    """The callback data generated must match the pattern the handler registers.
+
+    These are separate pieces -- specify_visited builds the keyboard,
+    ConversationHandler registers EVENT_CALLBACK_PATTERN -- so a mismatch would
+    silently make every event button dead.
+    """
+
+    def _build(self, context, options):
+        import texts as texts_module
+
+        texts_module._options["OUR_EVENTS"] = options
+        texts_module._texts["YES"] = "YES"
+        return run(main.specify_visited(FakeUpdate("YES"), context))
+
+    def test_generated_callbacks_match_the_registered_pattern(self, monkeypatch):
+        import re
+
+        import texts as texts_module
+
+        monkeypatch.setattr(texts_module, "_options", {})
+        monkeypatch.setattr(texts_module, "_texts", {})
+        monkeypatch.setattr(texts_module, "_loaded", True)
+        context = FakeContext({"id": 42, "sex": "Чол"})
+        self._build(context, [("a1b2c3d4", "Квест"), ("deadbeef", "Ніч")])
+
+        sent = context.bot.markups[-1]
+        callbacks = [b.callback_data for row in sent.inline_keyboard for b in row]
+        pattern = re.compile(main.EVENT_CALLBACK_PATTERN)
+        unmatched = [c for c in callbacks if not pattern.match(c)]
+        assert not unmatched, f"these buttons would be dead: {unmatched}"
+
+    def test_the_next_button_matches_the_pattern(self):
+        import re
+
+        assert re.match(main.EVENT_CALLBACK_PATTERN, "next")
+
+    def test_callbacks_carry_the_option_id_not_the_position(self, monkeypatch):
+        """Positional callbacks repointed when the list was reordered."""
+        import texts as texts_module
+
+        monkeypatch.setattr(texts_module, "_options", {})
+        monkeypatch.setattr(texts_module, "_texts", {})
+        monkeypatch.setattr(texts_module, "_loaded", True)
+        context = FakeContext({"id": 42, "sex": "Чол"})
+        self._build(context, [("a1b2c3d4", "Квест"), ("deadbeef", "Ніч")])
+
+        sent = context.bot.markups[-1]
+        pairs = [(b.text, b.callback_data) for row in sent.inline_keyboard for b in row]
+        assert ("Квест", "ev:a1b2c3d4") in pairs
+        assert ("Ніч", "ev:deadbeef") in pairs
+
+    def test_positional_fallback_ids_still_match_the_pattern(self, monkeypatch):
+        """Without a database, get_options yields "0", "1", ... — still valid hex."""
+        import re
+
+        import texts as texts_module
+
+        monkeypatch.setattr(texts_module, "_options", {})
+        monkeypatch.setattr(texts_module, "_texts", {})
+        monkeypatch.setattr(texts_module, "_loaded", True)
+        context = FakeContext({"id": 42, "sex": "Чол"})
+        self._build(context, [("0", "Квест"), ("1", "Ніч")])
+
+        sent = context.bot.markups[-1]
+        callbacks = [b.callback_data for row in sent.inline_keyboard for b in row]
+        assert all(re.match(main.EVENT_CALLBACK_PATTERN, c) for c in callbacks)
+
+
+class TestConfigReloadJob:
+    def test_reloads_when_the_config_changed(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(main.texts, "refresh_if_stale", lambda: calls.append(True) or True)
+        run(main.reload_config_if_changed(FakeContext()))
+        assert calls == [True]
+
+    def test_is_quiet_when_nothing_changed(self, monkeypatch):
+        monkeypatch.setattr(main.texts, "refresh_if_stale", lambda: False)
+        run(main.reload_config_if_changed(FakeContext()))  # must not raise
+
+    def test_a_failing_reload_does_not_kill_the_job(self, monkeypatch, caplog):
+        """A broken config read must not stop the bot from serving."""
+        def boom():
+            raise RuntimeError("database gone")
+
+        monkeypatch.setattr(main.texts, "refresh_if_stale", boom)
+        with caplog.at_level("ERROR"):
+            run(main.reload_config_if_changed(FakeContext()))
+        assert "could not reload" in caplog.text

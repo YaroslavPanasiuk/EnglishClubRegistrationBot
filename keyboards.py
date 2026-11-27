@@ -1,11 +1,11 @@
 """Telegram keyboard construction.
 
-Labels come from the spreadsheet, so anything derived from them is treated as
-untrusted: option lists may contain blanks and labels may contain regex
-metacharacters.
+Labels are edited by people in the config UI, so anything derived from them is
+treated as untrusted: option lists may contain blanks, and nothing here puts a
+label into a regex. Matching incoming messages against a label is an equality
+test -- see botfilters.TextEquals.
 """
 
-import re
 from collections.abc import Sequence
 
 from telegram import (
@@ -64,13 +64,3 @@ def menu_markup() -> ReplyKeyboardMarkup:
     return reply_keyboard(
         [get_text(key) for key in MENU_BUTTON_KEYS], columns=2, resize_keyboard=True
     )
-
-
-def exact_match(key: str) -> str:
-    """Anchored regex matching a button label literally.
-
-    Labels are edited by non-technical people in a spreadsheet; an unescaped
-    ``(`` or ``?`` in one would either break handler matching or raise at
-    startup, because these go straight into ``filters.Regex``.
-    """
-    return f"^{re.escape(get_text(key))}$"

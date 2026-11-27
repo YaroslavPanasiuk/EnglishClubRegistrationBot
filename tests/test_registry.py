@@ -8,25 +8,11 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import keys_used_in_code
 
 import registry
 import texts
 from registry import BY_KEY, FIELDS, LIST_KEYS, Field, Group, Kind
-
-SOURCE_FILES = sorted(Path(".").glob("*.py"))
-CALL_PATTERN = re.compile(r"\b(?:get_text|get_list|exact_match)\(\s*['\"]([A-Z0-9_]+)['\"]")
-
-
-def keys_used_in_code() -> dict[str, set[str]]:
-    found: dict[str, set[str]] = {}
-    for path in SOURCE_FILES:
-        for key in CALL_PATTERN.findall(path.read_text(encoding="UTF-8")):
-            found.setdefault(key, set()).add(path.name)
-    import keyboards
-
-    for key in keyboards.MENU_BUTTON_KEYS:
-        found.setdefault(key, set()).add("keyboards.py:MENU_BUTTON_KEYS")
-    return found
 
 
 class TestCompleteness:

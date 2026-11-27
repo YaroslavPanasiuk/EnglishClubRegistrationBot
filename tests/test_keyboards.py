@@ -41,27 +41,6 @@ class TestChunk:
             keyboards.chunk(["a"], 0)
 
 
-class TestExactMatch:
-    def test_anchors_the_label(self, stub_texts):
-        stub_texts["B"] = "Меню"
-        assert keyboards.exact_match("B") == "^Меню$"
-
-    def test_escapes_regex_metacharacters(self, stub_texts):
-        """Labels are edited in a spreadsheet by non-technical people."""
-        import re
-
-        stub_texts["B"] = "Запис (новий)?"
-        pattern = keyboards.exact_match("B")
-        assert re.match(pattern, "Запис (новий)?")
-        assert not re.match(pattern, "Запис новий")
-
-    def test_a_label_with_brackets_compiles(self, stub_texts):
-        import re
-
-        stub_texts["B"] = "Хто ми [про нас]"
-        re.compile(keyboards.exact_match("B"))  # would raise before escaping
-
-
 class TestMarkups:
     def test_menu_has_all_buttons_two_per_row(self, stub_texts):
         for key in keyboards.MENU_BUTTON_KEYS:

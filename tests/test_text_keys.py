@@ -6,28 +6,13 @@ is absent rather than failing a fresh checkout or CI run.
 """
 
 import json
-import re
 from pathlib import Path
 
 import pytest
+from conftest import keys_used_in_code as referenced_keys
 
 import keyboards
 import texts
-
-SOURCE_FILES = sorted(Path(".").glob("*.py"))
-CALL_PATTERN = re.compile(r"\b(?:get_text|get_list|exact_match)\(\s*['\"]([A-Z0-9_]+)['\"]")
-
-
-def referenced_keys() -> dict[str, set[str]]:
-    """Map each text key to the source files that reference it by literal."""
-    found: dict[str, set[str]] = {}
-    for path in SOURCE_FILES:
-        source = path.read_text(encoding="UTF-8")
-        for key in CALL_PATTERN.findall(source):
-            found.setdefault(key, set()).add(path.name)
-    for key in keyboards.MENU_BUTTON_KEYS:
-        found.setdefault(key, set()).add("keyboards.py:MENU_BUTTON_KEYS")
-    return found
 
 
 @pytest.fixture(scope="module")
