@@ -325,3 +325,174 @@ code { font-family: var(--mono); font-size: 0.78em; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- editing -- */
+
+.line__edit {
+  margin-left: 0.6rem;
+  color: var(--ochre);
+  font-size: 0.85rem;
+  font-weight: 400;
+  text-decoration: none;
+  box-shadow: inset 0 -1px 0 currentColor;
+}
+
+.line__edit:hover { color: var(--ink); }
+
+.notice--done { border-color: #2f6b4f; color: #24543e; background: #eef6f1; }
+
+.back { margin: 0 0 2rem; }
+.back a { color: var(--slate); text-decoration: none; }
+.back a:hover { color: var(--ink); }
+
+.edit__title {
+  max-width: var(--measure);
+  margin: 0 0 0.4rem;
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.edit__key { margin: 0 0 1.2rem; color: var(--slate); font-size: 0.9rem; }
+.edit__help { max-width: var(--measure); margin: 0 0 2rem; color: var(--slate); }
+
+/* What will not save, and what merely deserves a look. */
+.problems { max-width: var(--measure); margin: 0 0 2rem; padding: 0; list-style: none; }
+
+.problem {
+  padding: 0.8rem 1rem;
+  border-left: 3px solid var(--rule);
+  background: var(--sheet);
+}
+
+.problem + .problem { margin-top: 0.5rem; }
+.problem--error { border-left-color: var(--danger); background: #fbeeee; color: #6f1f1f; }
+.problem--warning { border-left-color: var(--ochre); background: #fdf6e7; color: #7a5102; }
+
+.problem__kind {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.edit { max-width: var(--measure); }
+
+.edit__label { display: block; margin-bottom: 0.4rem; font-weight: 700; }
+.edit__rule { margin: 0.5rem 0 0; color: var(--slate); font-size: 0.88rem; }
+.edit__rule code { background: var(--sheet); padding: 0 0.2em; }
+.edit__rule + .edit__area, .edit__rule + .edit__line { margin-top: 0.7rem; }
+
+.edit__area,
+.edit__line {
+  width: 100%;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--slate);
+  border-radius: 2px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+/* One option per line, so the lines want to look like lines. */
+.edit__area--list { font-family: var(--sans); line-height: 1.9; }
+
+.edit__area:focus-visible,
+.edit__line:focus-visible { outline: 2px solid var(--ochre); outline-offset: 2px; }
+
+.edit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.button {
+  padding: 0.7rem 1.4rem;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--sans);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.button:hover { background: #0d1a28; }
+.button:focus-visible { outline: 2px solid var(--ochre); outline-offset: 3px; }
+
+.button--quiet {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--slate);
+  text-decoration: none;
+}
+
+.button--quiet:hover { border-color: var(--slate); background: transparent; color: var(--ink); }
+
+/* -------------------------------------------------------------- reviewing -- */
+
+.review__field { margin: 0 0 1.5rem; font-size: 1.1rem; font-weight: 700; }
+
+.review { max-width: var(--measure); margin-bottom: 2.5rem; }
+
+.review__cue {
+  margin: 0 0 0.5rem;
+  color: var(--slate);
+  font-size: 0.85rem;
+}
+
+.review .change__now { margin-bottom: 0; }
+.review .change__was + .review__cue { margin-top: 1.5rem; }
+
+.review__preview { max-width: var(--measure); margin-bottom: 2rem; }
+
+.change__act { margin: 0.8rem 0 0; font-size: 0.88rem; }
+.change__act a { color: var(--ochre); text-underline-offset: 2px; }
+
+/* The diff. Removed and added lines are marked by a sign in the margin as well
+   as by colour, so the change is legible without relying on colour alone. */
+.diff {
+  max-width: var(--measure);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+.diff__row {
+  padding: 0.3rem 0.8rem 0.3rem 2rem;
+  font-family: var(--serif);
+  line-height: 1.6;
+  text-indent: -1.2rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff__row--same { color: var(--slate); }
+
+.diff__row--removed {
+  background: #fbeeee;
+  color: #6f1f1f;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.diff__row--added { background: #eef6f1; color: #1f4733; }
+
+.diff__row--removed::before { content: "− "; text-decoration: none; }
+.diff__row--added::before { content: "+ "; }
+.diff__row--same::before { content: "\00a0\00a0"; }
+
+.diff__row:empty::after { content: "\00a0"; }
+
+.diff__skipped {
+  margin: 0;
+  padding: 0.35rem 0.8rem;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  color: var(--slate);
+  font-size: 0.8rem;
+}

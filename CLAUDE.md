@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Telegram bot (python-telegram-bot 20.7, polling) that registers students for an English Club. A Google Spreadsheet is the database; `data/` is a regenerable cache. All user-facing text is Ukrainian and lives in the spreadsheet, not in code.
+Telegram bot (python-telegram-bot 20.7, polling) that registers students for an English Club, plus a separate web UI for editing what the bot says. A Google Spreadsheet holds the registration data; `data/` is a shared volume holding the config database and a regenerable cache. All user-facing text is Ukrainian and lives in the config store, not in code.
 
 ## Commands
 
@@ -37,7 +37,7 @@ No build step. Deployment is a worker process (`Procfile`).
 | `registry.py` | What every config key means: kind, group, Ukrainian label and help |
 | `configstore.py` | SQLite config store in the shared volume |
 | `botfilters.py` | Message filters that resolve their text per message |
-| `webapp/` | The config web UI (separate container) |
+| `webapp/` | The config web UI (separate container): routes, auth, validation, diff |
 
 ### The spreadsheet is the database
 
@@ -85,9 +85,32 @@ Never render a config value with `|safe`. The three HTML fields go through
 whitelist and vets `href` schemes; whoever can edit the config must not thereby
 be able to inject into the admin page.
 
+### Editing is three steps, and both POSTs validate
+
+`GET /edit/{key}` → `POST /edit/{key}` (review) → `POST /save/{key}`. The review
+step carries the draft in a hidden `<textarea>` — not an `<input value>`, which
+loses newlines — and **both** POSTs run `webapp.validation`, because the middle
+step is a browser round trip and a stale tab can post straight to `/save`.
+
+`webapp/validation.py` holds every rule that stops a save, each one standing for
+a way the bot breaks in front of a student: a missing or extra `{0}` raises
+`IndexError` mid-broadcast, an unsupported HTML tag makes Telegram reject the
+whole message, a newline or duplicate in a button label makes the button stop
+matching. Problems are errors (block) or warnings (shown, saved anyway).
+Messages are Ukrainian and say what to do.
+
+A revert is not a separate write path: `/edit/{key}?revert=<audit id>` prefills
+the editor with the old value, so it goes through the same review and the same
+validation as any other edit.
+
+Writes are guarded by `SignedIn` plus a signed CSRF token; SameSite=Lax already
+blocks a cross-site POST, and the token is the second lock.
+`tests/test_webapp_routes.py` asserts both from the route table, so a new POST
+added without a dependency fails the suite rather than shipping.
+
 ### Text indirection
 
-`texts.get_text(KEY)` reads an in-memory dict; `texts.get_list(KEY)` splits a multiple-choice cell on `;`. A key with no spreadsheet row falls back to `texts.FALLBACKS`, then to a visible `[KEY]` placeholder. When you add a `get_text` call for a new key, add it to `FALLBACKS` **and** tell the user to add a spreadsheet row — `tests/test_text_keys.py` enforces that every referenced key resolves.
+`texts.get_text(KEY)` reads an in-memory dict; `texts.get_list(KEY)` returns a list's labels in order. Resolution is configstore → `data/texts.json` → `texts.FALLBACKS` → a visible `[KEY]` placeholder. When you add a `get_text` call for a new key, add a `registry.Field` for it and an entry in `FALLBACKS` — `tests/test_text_keys.py` enforces that every referenced key resolves.
 
 Menu buttons are matched with `botfilters.TextEquals(key)`, which resolves the
 label **per message**. That is what lets a config edit take effect without

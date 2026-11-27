@@ -216,6 +216,19 @@ def audit_log(limit: int = 100, path: str | Path | None = None) -> list[dict]:
         ]
 
 
+def audit_entry(entry_id: int, path: str | Path | None = None) -> dict | None:
+    """One recorded change, so a revert can be offered from the history page."""
+    if not _resolve(path).exists():
+        return None
+    with connect(path, read_only=True) as connection:
+        row = connection.execute(
+            "SELECT id, changed_at, changed_by, key, old_value, new_value "
+            "FROM audit WHERE id = ?",
+            (entry_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 # -------------------------------------------------------------------- writes --
 
 

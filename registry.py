@@ -94,6 +94,23 @@ class Field:
         return self.kind is Kind.LIST
 
     @property
+    def name_uk(self) -> str:
+        """The label without its step number.
+
+        Registration fields are numbered so the config page can show the order
+        the bot asks in. Everywhere else -- a page title, a confirmation, a line
+        in the history -- the number is noise.
+        """
+        head, separator, tail = self.label_uk.partition(". ")
+        return tail if separator and head.isdigit() else self.label_uk
+
+    @property
+    def step(self) -> str:
+        """The step number, for the gutter on the config page. Empty if none."""
+        head, separator, _ = self.label_uk.partition(". ")
+        return head if separator and head.isdigit() else ""
+
+    @property
     def multiline(self) -> bool:
         return self.kind in (Kind.TEXT, Kind.HTML, Kind.TEMPLATE)
 

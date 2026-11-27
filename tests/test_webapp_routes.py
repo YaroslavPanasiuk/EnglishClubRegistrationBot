@@ -15,13 +15,19 @@ import configstore
 import registry
 import texts
 from webapp import auth
-from webapp.app import app
+from webapp.app import SignedIn, app
 
 TOKEN = "123456:TEST-TOKEN-abcdefghijklmnopqrstuvwxyz"
 ADMIN = 388098248
 
-PROTECTED_PATHS = ["/", "/history", "/export.json"]
+PROTECTED_PATHS = ["/", "/history", "/export.json", "/edit/ASK_NAME"]
 PUBLIC_PATHS = ["/login", "/healthz"]
+
+#: Route templates, as FastAPI knows them, classified by who may reach them.
+#: Every write path belongs here: a POST added without a dependency is a POST
+#: anyone on the internet can make.
+PROTECTED_TEMPLATES = {"/", "/history", "/export.json", "/edit/{key}", "/save/{key}"}
+PUBLIC_TEMPLATES = {"/login", "/healthz", "/auth/telegram", "/logout", "/static/{path:path}"}
 
 
 @pytest.fixture(autouse=True)
@@ -121,16 +127,26 @@ class TestAuthorisationBoundary:
     def test_every_protected_page_opens_for_a_signed_in_admin(self, signed_in, path):
         assert signed_in.get(path).status_code == 200
 
-    def test_the_protected_list_covers_every_non_public_route(self):
-        """Fails when a route is added without being classified here."""
-        routes = {
-            r.path for r in app.routes
-            if getattr(r, "methods", None) and "GET" in r.methods
-        }
-        classified = set(PROTECTED_PATHS) | set(PUBLIC_PATHS) | {
-            "/auth/telegram", "/logout", "/static/{path:path}",
-        }
+    def test_every_route_is_classified(self):
+        """Fails when a route is added without being classified here.
+
+        Reads and writes both: the point is that no route reaches production
+        without somebody having decided, in this file, who may call it.
+        """
+        routes = {r.path for r in app.routes if getattr(r, "methods", None)}
+        classified = PROTECTED_TEMPLATES | PUBLIC_TEMPLATES
         assert routes <= classified, f"unclassified routes: {sorted(routes - classified)}"
+
+    def test_every_write_route_requires_a_signed_in_admin(self):
+        """Checked against the signature, so a missing dependency cannot hide."""
+        for route in app.routes:
+            methods = getattr(route, "methods", set())
+            if not ({"POST", "PUT", "PATCH", "DELETE"} & methods):
+                continue
+            annotations = route.endpoint.__annotations__.values()
+            assert any(
+                annotation is SignedIn for annotation in annotations
+            ), f"{route.path} writes without requiring an admin"
 
     def test_a_non_admin_cannot_sign_in_even_with_a_valid_signature(self, client):
         data = {
@@ -171,11 +187,17 @@ class TestConfigPage:
             if not field.deprecated:
                 assert field.key in body, f"{field.key} is missing from the page"
 
-    def test_shows_the_ukrainian_label_and_help_for_each_field(self, signed_in):
+    def test_shows_the_ukrainian_name_and_help_for_each_field(self, signed_in):
         body = signed_in.get("/").text
         for field in registry.FIELDS:
-            if not field.deprecated and not field.label_uk[0].isdigit():
-                assert field.label_uk in body
+            if not field.deprecated:
+                assert field.name_uk in body, f"{field.key} has no name on the page"
+
+    def test_registration_steps_keep_their_number_in_the_gutter(self, signed_in):
+        body = signed_in.get("/").text
+        for field in registry.FIELDS:
+            if field.group is registry.Group.REGISTRATION and field.step:
+                assert f'class="line__cue">{field.step}<' in body
 
     def test_opens_with_the_bots_own_greeting(self, signed_in):
         body = signed_in.get("/").text

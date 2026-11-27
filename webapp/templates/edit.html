@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_problems.html" import problems_block %}
+{% set active = 'config' %}
+{% block title %}{{ field.name_uk }}{% endblock %}
+
+{% block content %}
+<p class="back"><a href="/#{{ field.key }}">← Усі тексти</a></p>
+
+<h1 class="edit__title">{{ field.name_uk }}</h1>
+<p class="edit__key"><code>{{ field.key }}</code>{% if field.admin_only %} · бачать лише адміністратори{% endif %}</p>
+<p class="edit__help">{{ field.help_uk }}</p>
+
+{% if reverting %}
+<p class="notice">
+  Повертаємо значення, яке було до зміни
+  {{ reverting.changed_at.replace('T', ' ') }} ({{ reverting.changed_by }}).
+  Перевірте текст і натисніть «Переглянути зміни».
+</p>
+{% endif %}
+
+{{ problems_block(problems) }}
+
+<form class="edit" method="post" action="/edit/{{ field.key }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  {% if field.is_list %}
+  <label class="edit__label" for="value">Варіанти — по одному в рядок, у порядку кнопок</label>
+  <p class="edit__rule">
+    {% if field.option_hint_uk %}{{ field.option_hint_uk }}{% endif %}
+    Рядки можна міняти місцями — порядок кнопок у боті зміниться так само.
+    {% if field.columns > 1 %}Бот показує {{ field.columns }} кнопки в рядок.{% endif %}
+  </p>
+  <textarea class="edit__area edit__area--list" id="value" name="value" rows="12"
+            spellcheck="true" autofocus>
+{{ draft }}</textarea>
+
+  {% elif field.multiline %}
+  <label class="edit__label" for="value">Текст повідомлення</label>
+  {% if field.placeholders %}
+  <p class="edit__rule">
+    Залиште
+    {% for placeholder in field.placeholders %}<code>{{ placeholder }}</code>{% if not loop.last %} та {% endif %}{% endfor %}
+    на місці — бот підставляє туди значення.
+  </p>
+  {% endif %}
+  {% if field.kind == Kind.HTML %}
+  <p class="edit__rule">
+    Можна використовувати <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>,
+    <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, <code>&lt;code&gt;</code>,
+    <code>&lt;tg-spoiler&gt;</code> та посилання
+    <code>&lt;a href="https://…"&gt;текст&lt;/a&gt;</code>. Інші теги Telegram
+    відхилить.
+  </p>
+  {% endif %}
+  <textarea class="edit__area" id="value" name="value" rows="14"
+            maxlength="{{ limit }}" spellcheck="true" autofocus>
+{{ draft }}</textarea>
+  <p class="edit__rule">Не довше {{ limit }} символів.</p>
+
+  {% else %}
+  <label class="edit__label" for="value">Підпис</label>
+  <p class="edit__rule">
+    Бот порівнює його дослівно з тим, що надсилає кнопка, тож зміна тут
+    змінює і те, що бот очікує у відповідь.
+  </p>
+  <input class="edit__line" id="value" name="value" type="text" value="{{ draft }}"
+         maxlength="{{ limit }}" spellcheck="true" autofocus>
+  {% endif %}
+
+  <div class="edit__actions">
+    <button class="button" type="submit">Переглянути зміни</button>
+    <a class="button button--quiet" href="/#{{ field.key }}">Скасувати</a>
+  </div>
+</form>
+{% endblock %}

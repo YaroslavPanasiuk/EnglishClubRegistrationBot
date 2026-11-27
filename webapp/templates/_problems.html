@@ -1,0 +1,12 @@
+{% macro problems_block(problems) %}
+{% if problems %}
+<ul class="problems">
+  {% for problem in problems %}
+  <li class="problem problem--{{ problem.level }}">
+    <span class="problem__kind">{% if problem.blocking %}Не збережеться{% else %}Зверніть увагу{% endif %}</span>
+    {{ problem.message }}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}

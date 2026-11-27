@@ -8,6 +8,13 @@
   <div class="opening__line">{{ greeting }}</div>
 </section>
 
+{% if saved %}
+<p class="notice notice--done">
+  «{{ saved.name_uk }}» збережено. Бот почне використовувати новий текст
+  протягом 15 секунд.
+</p>
+{% endif %}
+
 {% if not store_is_live %}
 <p class="notice">
   Значення поки що читаються з таблиці. Після переходу на базу налаштувань їх
@@ -29,22 +36,17 @@
   <div class="lines">
     {% for entry in section.entries %}
     {% set field = entry.field %}
-    <article class="line {% if field.is_list %}line--list{% endif %}">
-      <div class="line__cue">
-        {%- if section.numbered and field.label_uk[0].isdigit() -%}
-          {{ field.label_uk.split('.')[0] }}
-        {%- endif -%}
-      </div>
+    <article class="line {% if field.is_list %}line--list{% endif %}" id="{{ field.key }}">
+      <div class="line__cue">{{ field.step if section.numbered else '' }}</div>
 
       <div class="line__body">
         <h3 class="line__label">
-          {% if section.numbered and field.label_uk[0].isdigit() %}
-            {{ field.label_uk.split('. ', 1)[1] }}
-          {% else %}
-            {{ field.label_uk }}
-          {% endif %}
+          {{ field.name_uk }}
           <code class="line__key">{{ field.key }}</code>
           {% if field.admin_only %}<span class="tag">лише адміни</span>{% endif %}
+          {% if store_is_live %}
+          <a class="line__edit" href="/edit/{{ field.key }}">Змінити</a>
+          {% endif %}
         </h3>
 
         {% if field.is_list %}

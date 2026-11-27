@@ -166,6 +166,34 @@ def read_session(cookie: str | None) -> Admin | None:
     return Admin(chat_id=chat_id, username=data.get("u", ""), first_name=data.get("n", ""))
 
 
+#: Lifetime of a form token. Long enough to write a message, short enough that
+#: a token left in an abandoned tab stops working.
+CSRF_MAX_AGE = 2 * 60 * 60
+
+
+def _csrf_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(_session_secret(), salt="ec-config-csrf")
+
+
+def issue_csrf(admin: Admin) -> str:
+    """A token tying a form to the admin who was shown it.
+
+    SameSite=Lax already stops a cross-site POST from carrying the session
+    cookie, so this is a second lock on the same door -- cheap, and it means the
+    write path does not depend on one cookie attribute being right.
+    """
+    return _csrf_serializer().dumps(admin.chat_id)
+
+
+def csrf_is_valid(token: str | None, admin: Admin) -> bool:
+    if not token:
+        return False
+    try:
+        return _csrf_serializer().loads(token, max_age=CSRF_MAX_AGE) == admin.chat_id
+    except (BadSignature, SignatureExpired, AuthError):
+        return False
+
+
 def sign_widget_payload(params: dict[str, str], bot_token: str) -> str:
     """Produce the hash Telegram would send. For tests and local development."""
     pairs = [f"{name}={params[name]}" for name in WIDGET_FIELDS if params.get(name)]

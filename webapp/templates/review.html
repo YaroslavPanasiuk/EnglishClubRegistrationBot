@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_problems.html" import problems_block %}
+{% set active = 'config' %}
+{% block title %}Перевірте зміну{% endblock %}
+
+{% block content %}
+<h1 class="edit__title">Перевірте зміну</h1>
+<p class="edit__help">
+  Після збереження бот почне використовувати новий текст протягом 15 секунд —
+  перезапуск не потрібен.
+</p>
+
+<h2 class="review__field">
+  {{ field.name_uk }} <code class="line__key">{{ field.key }}</code>
+</h2>
+
+{{ problems_block(problems) }}
+
+{% if single_line %}
+<section class="review">
+  <p class="review__cue">Було</p>
+  <div class="change__was">{{ stored }}</div>
+  <p class="review__cue">Стане</p>
+  <div class="change__now">{{ draft }}</div>
+</section>
+{% else %}
+<section class="review">
+  <p class="review__cue">Що змінюється</p>
+  <div class="diff">
+    {% for row in diff %}
+    {% if row.kind == 'skipped' %}
+    <p class="diff__skipped">без змін: {{ row.count }} ряд.</p>
+    {% else %}
+    <div class="diff__row diff__row--{{ row.kind }}">{{ row.text }}</div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <details class="source">
+    <summary>Показати повний новий текст</summary>
+    <pre class="source__raw">{{ draft }}</pre>
+  </details>
+</section>
+{% endif %}
+
+{% if field.is_list %}
+<section class="review__preview">
+  <p class="review__cue">Клавіатура, яку побачить користувач</p>
+  <div class="keys">
+    {% for row in entry.rows %}
+    <div class="keys__row">
+      {% for label in row %}<span class="keys__key">{{ label }}</span>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="line__count">{{ entry.options | length }} варіантів</p>
+</section>
+{% elif entry.preview %}
+<section class="review__preview">
+  <p class="review__cue">Як це побачить користувач</p>
+  <div class="opening__line">{{ entry.preview }}</div>
+</section>
+{% endif %}
+
+<div class="edit__actions">
+  <form method="post" action="/save/{{ field.key }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="value" hidden>
+{{ draft }}</textarea>
+    <button class="button" type="submit">Зберегти</button>
+  </form>
+  <form method="post" action="/edit/{{ field.key }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="value" hidden>
+{{ draft }}</textarea>
+    <input type="hidden" name="back" value="1">
+    <button class="button button--quiet" type="submit" formnovalidate>Повернутися до тексту</button>
+  </form>
+</div>
+{% endblock %}

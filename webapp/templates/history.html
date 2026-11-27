@@ -18,13 +18,18 @@
         <time datetime="{{ entry.changed_at }}">{{ entry.changed_at.replace('T', ' ') }}</time>
       </p>
       <h3 class="change__what">
-        {% if entry.key in labels %}{{ labels[entry.key].label_uk }}{% else %}{{ entry.key }}{% endif %}
+        {% if entry.key in labels %}{{ labels[entry.key].name_uk }}{% else %}{{ entry.key }}{% endif %}
         <code class="line__key">{{ entry.key }}</code>
       </h3>
-      {% if entry.old_value %}
-      <p class="change__was">{{ entry.old_value }}</p>
+      {% if entry.old_shown %}
+      <p class="change__was">{{ entry.old_shown }}</p>
       {% endif %}
-      <p class="change__now">{{ entry.new_value }}</p>
+      <p class="change__now">{{ entry.new_shown }}</p>
+      {% if entry.revertable %}
+      <p class="change__act">
+        <a href="/edit/{{ entry.key }}?revert={{ entry.id }}">Повернути попереднє значення</a>
+      </p>
+      {% endif %}
     </li>
     {% endfor %}
   </ol>
