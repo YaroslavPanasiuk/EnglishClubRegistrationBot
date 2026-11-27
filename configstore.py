@@ -67,6 +67,27 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS audit_by_time ON audit (changed_at DESC);
 
+-- Admins granted access from the web UI, keyed on the chat id Telegram sends.
+-- The ids in ADMIN_IDS are not copied here: .env stays the way back in if this
+-- table is ever emptied by mistake.
+CREATE TABLE IF NOT EXISTS admins (
+    chat_id    INTEGER PRIMARY KEY,
+    username   TEXT NOT NULL DEFAULT '',
+    first_name TEXT NOT NULL DEFAULT '',
+    added_by   TEXT NOT NULL,
+    added_at   TEXT NOT NULL
+);
+
+-- A username invited before anyone knows their chat id. A bot cannot resolve
+-- @someone to an id -- the Bot API has no such call -- so the id is captured
+-- from the Telegram login payload the first time they sign in, and the invite
+-- is consumed at that moment.
+CREATE TABLE IF NOT EXISTS admin_invites (
+    username   TEXT PRIMARY KEY,
+    invited_by TEXT NOT NULL,
+    invited_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -216,6 +237,58 @@ def audit_log(limit: int = 100, path: str | Path | None = None) -> list[dict]:
         ]
 
 
+def _missing_table_is_empty(exc: sqlite3.OperationalError) -> bool:
+    """True when the error is just an older store that predates a table.
+
+    The schema grows; a database migrated before `admins` existed is a normal
+    state, not a fault, and a read-only connection cannot create the table.
+    """
+    return "no such table" in str(exc)
+
+
+def admins(path: str | Path | None = None) -> list[dict]:
+    """Admins granted access from the web UI, most recent first."""
+    if not _resolve(path).exists():
+        return []
+    try:
+        with connect(path, read_only=True) as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT chat_id, username, first_name, added_by, added_at "
+                    "FROM admins ORDER BY added_at DESC"
+                )
+            ]
+    except sqlite3.OperationalError as exc:
+        if _missing_table_is_empty(exc):
+            return []
+        raise
+
+
+def admin_ids(path: str | Path | None = None) -> frozenset[int]:
+    """Just the chat ids, for the membership check on every request."""
+    return frozenset(entry["chat_id"] for entry in admins(path))
+
+
+def admin_invites(path: str | Path | None = None) -> list[dict]:
+    """Usernames invited but not yet seen, oldest first."""
+    if not _resolve(path).exists():
+        return []
+    try:
+        with connect(path, read_only=True) as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT username, invited_by, invited_at "
+                    "FROM admin_invites ORDER BY invited_at"
+                )
+            ]
+    except sqlite3.OperationalError as exc:
+        if _missing_table_is_empty(exc):
+            return []
+        raise
+
+
 def audit_entry(entry_id: int, path: str | Path | None = None) -> dict | None:
     """One recorded change, so a revert can be offered from the history page."""
     if not _resolve(path).exists():
@@ -316,6 +389,128 @@ def set_commands(entries: Iterable[Mapping], path: str | Path | None = None) -> 
             )
         _bump_version(connection)
         connection.execute("COMMIT")
+
+
+# ------------------------------------------------------------------ admins --
+
+#: Audit keys for admin changes, so the history page shows them alongside texts.
+ADMIN_AUDIT_KEY = "__admins__"
+
+
+def normalise_username(value: str) -> str:
+    """A Telegram username reduced to its comparable form.
+
+    People paste ``@name``, ``t.me/name`` and ``https://t.me/name``; Telegram
+    itself treats usernames case-insensitively. Storing one canonical form is
+    what makes "already invited" and "matches this login" answerable.
+    """
+    text = (value or "").strip()
+    for prefix in ("https://", "http://"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):]
+    for prefix in ("t.me/", "telegram.me/", "telegram.dog/"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):]
+    return text.lstrip("@").strip().casefold()
+
+
+def invite_admin(username: str, invited_by: str, path: str | Path | None = None) -> None:
+    """Record a username that may become an admin on its first login."""
+    handle = normalise_username(username)
+    initialise(path)
+    with connect(path) as connection:
+        connection.execute("BEGIN")
+        connection.execute(
+            "INSERT INTO admin_invites (username, invited_by, invited_at) "
+            "VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING",
+            (handle, invited_by, _now()),
+        )
+        _record(connection, invited_by, ADMIN_AUDIT_KEY, None, f"запрошено @{handle}")
+        _bump_version(connection)
+        connection.execute("COMMIT")
+    logger.info("%s invited @%s to administer the config", invited_by, handle)
+
+
+def cancel_invite(username: str, cancelled_by: str, path: str | Path | None = None) -> bool:
+    handle = normalise_username(username)
+    initialise(path)
+    with connect(path) as connection:
+        connection.execute("BEGIN")
+        cursor = connection.execute(
+            "DELETE FROM admin_invites WHERE username = ?", (handle,)
+        )
+        removed = cursor.rowcount > 0
+        if removed:
+            _record(
+                connection, cancelled_by, ADMIN_AUDIT_KEY,
+                f"запрошення @{handle}", "скасовано",
+            )
+            _bump_version(connection)
+        connection.execute("COMMIT")
+    return removed
+
+
+def claim_invite(
+    chat_id: int,
+    username: str,
+    first_name: str = "",
+    path: str | Path | None = None,
+) -> bool:
+    """Turn an invitation into an admin, if one is waiting for this username.
+
+    Called from the login path, which is the only moment a username and a chat
+    id are known together. The invite is consumed here rather than left
+    standing: a username can be released and taken by somebody else, and an
+    invitation that stays open forever is an invitation to whoever ends up
+    holding the handle.
+    """
+    handle = normalise_username(username)
+    if not handle:
+        return False
+    initialise(path)
+    with connect(path) as connection:
+        connection.execute("BEGIN")
+        waiting = connection.execute(
+            "SELECT invited_by FROM admin_invites WHERE username = ?", (handle,)
+        ).fetchone()
+        if waiting is None:
+            connection.execute("ROLLBACK")
+            return False
+        connection.execute("DELETE FROM admin_invites WHERE username = ?", (handle,))
+        connection.execute(
+            "INSERT INTO admins (chat_id, username, first_name, added_by, added_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET "
+            "username=excluded.username, first_name=excluded.first_name",
+            (int(chat_id), handle, first_name, waiting["invited_by"], _now()),
+        )
+        _record(
+            connection, waiting["invited_by"], ADMIN_AUDIT_KEY,
+            f"запрошено @{handle}", f"@{handle} увійшов уперше (id {chat_id})",
+        )
+        _bump_version(connection)
+        connection.execute("COMMIT")
+    logger.info("@%s claimed an admin invitation as chat id %s", handle, chat_id)
+    return True
+
+
+def revoke_admin(chat_id: int, revoked_by: str, path: str | Path | None = None) -> bool:
+    """Remove a web-granted admin. Takes effect on their next request."""
+    initialise(path)
+    with connect(path) as connection:
+        connection.execute("BEGIN")
+        row = connection.execute(
+            "SELECT username FROM admins WHERE chat_id = ?", (int(chat_id),)
+        ).fetchone()
+        if row is None:
+            connection.execute("ROLLBACK")
+            return False
+        connection.execute("DELETE FROM admins WHERE chat_id = ?", (int(chat_id),))
+        name = f"@{row['username']}" if row["username"] else f"id {chat_id}"
+        _record(connection, revoked_by, ADMIN_AUDIT_KEY, name, "доступ забрано")
+        _bump_version(connection)
+        connection.execute("COMMIT")
+    logger.info("%s revoked admin access for %s", revoked_by, chat_id)
+    return True
 
 
 def _mint_option_id(key: str, label: str, used: set[str]) -> str:

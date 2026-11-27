@@ -543,3 +543,55 @@ code { font-family: var(--mono); font-size: 0.78em; }
   color: var(--slate);
   font-size: 0.9rem;
 }
+
+/* ----------------------------------------------------------------- people -- */
+
+.invite { margin-bottom: 1rem; }
+.invite__input { font-family: var(--mono); font-size: 1rem; }
+.invite .edit__actions { margin-top: 1rem; }
+
+.people { display: flex; flex-direction: column; }
+
+.person {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem 1.5rem;
+  align-items: baseline;
+  max-width: var(--measure);
+  padding: 1.1rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.person:last-child { border-bottom: 1px solid var(--rule); }
+
+.person__who { grid-column: 1; margin: 0; }
+.person__who code { font-size: 0.95rem; font-weight: 700; }
+.person__name { margin-left: 0.5rem; font-family: var(--serif); }
+
+.person__meta { grid-column: 1; margin: 0; color: var(--slate); font-size: 0.85rem; }
+
+.person__act { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+
+/* An invitation is not access yet, so it does not look like the list above. */
+.person--pending .person__who code { color: var(--ochre); }
+.person--fixed .person__who code { color: var(--slate); }
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--slate);
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-button:hover { color: var(--danger); }
+.link-button:focus-visible { outline: 2px solid var(--ochre); outline-offset: 3px; }
+
+@media (max-width: 34rem) {
+  .person { grid-template-columns: minmax(0, 1fr); }
+  .person__act { grid-column: 1; grid-row: auto; margin-top: 0.5rem; }
+}

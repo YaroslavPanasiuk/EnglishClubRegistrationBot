@@ -21,6 +21,7 @@ from telegram.ext import (
     filters,
 )
 
+import admins
 import config
 import state
 import store
@@ -295,7 +296,13 @@ async def finish_conversation(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 def is_admin(chat_id: int) -> bool:
-    return chat_id in ADMIN_CHAT_IDS
+    """Admins from .env, plus anyone granted access in the config UI.
+
+    The granted list is read from the store per call, so a grant or a
+    revocation reaches the bot without a restart -- the same way a text edit
+    does, except it cannot wait 15 seconds for the next poll.
+    """
+    return chat_id in ADMIN_CHAT_IDS or chat_id in admins.granted_ids()
 
 
 async def spam_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -600,6 +607,9 @@ def main():
     logger.info('registration is %s',
                 'closed' if state.registration_is_closed() else 'open')
     logger.info('admins: %s', sorted(ADMIN_CHAT_IDS))
+    granted = sorted(admins.granted_ids())
+    if granted:
+        logger.info('admins granted in the config UI: %s', granted)
     logger.info('ready')
 
     # Persist conversation state: a restart used to drop every in-progress

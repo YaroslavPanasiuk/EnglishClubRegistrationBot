@@ -10,14 +10,18 @@ decorative:
 
 * the signature, or anyone could post ``?id=<an admin's id>`` and be let in;
 * ``auth_date`` freshness, or a captured login URL works forever;
-* membership of ADMIN_CHAT_IDS, or any Telegram user with a valid signature is
+* membership of the admin list, or any Telegram user with a valid signature is
   an editor.
 
 Sessions are a signed, timestamped cookie rather than server state, so the
 container can restart without logging everyone out. The cookie carries only the
-chat id, which is re-checked against ADMIN_CHAT_IDS on every request -- removing
-someone from ADMIN_IDS locks them out immediately rather than when their cookie
-expires.
+chat id, which is re-checked on every request -- revoking access locks someone
+out immediately rather than when their cookie expires.
+
+This is also where an invitation is claimed. A bot cannot turn @someone into a
+chat id; the Bot API has no call for it. The login payload is the only place
+the two arrive together, so a username invited from the web UI becomes a real
+admin here, on their first sign-in, and the invitation is consumed.
 """
 
 import hashlib
@@ -29,6 +33,8 @@ from dataclasses import dataclass
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+import admins as admin_list
+import configstore
 from config import ADMIN_CHAT_IDS, BOT_TOKEN
 
 logger = logging.getLogger(__name__)
@@ -54,6 +60,29 @@ WIDGET_FIELDS = (
 
 class AuthError(Exception):
     """Login could not be verified. The message is safe to show a user."""
+
+
+def env_admin_ids() -> frozenset[int]:
+    """The ids from ADMIN_IDS, as *this* module sees them.
+
+    The pages read the list through here rather than from ``config`` directly,
+    so what the Доступи page shows and what the door actually checks can never
+    be two different answers.
+    """
+    return ADMIN_CHAT_IDS
+
+
+def all_admin_ids() -> frozenset[int]:
+    return env_admin_ids() | admin_list.granted_ids()
+
+
+def _is_admin(chat_id: int) -> bool:
+    """Membership, including admins granted from the web UI.
+
+    The granted list is read from the store on every call, which is what makes
+    a revocation take effect on the revoked admin's next request.
+    """
+    return chat_id in env_admin_ids() or chat_id in admin_list.granted_ids()
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,17 +153,32 @@ def verify_widget_payload(params: dict[str, str], *, now: float | None = None) -
     except (KeyError, ValueError) as exc:
         raise AuthError("Некоректний ідентифікатор користувача.") from exc
 
-    if chat_id not in ADMIN_CHAT_IDS:
+    username = params.get("username", "")
+    if not _may_sign_in(chat_id, username, params.get("first_name", "")):
         logger.warning("rejected a verified login from non-admin %s", chat_id)
-        raise AuthError("Цей акаунт не має доступу до налаштувань.")
+        raise AuthError(
+            "Цей акаунт не має доступу до налаштувань. Попросіть адміністратора "
+            "додати ваш нік у Telegram."
+        )
 
     admin = Admin(
         chat_id=chat_id,
-        username=params.get("username", ""),
+        username=username,
         first_name=params.get("first_name", ""),
     )
     logger.info("admin %s signed in", admin.chat_id)
     return admin
+
+
+def _may_sign_in(chat_id: int, username: str, first_name: str) -> bool:
+    """Already an admin, or holding an invitation for this username."""
+    if _is_admin(chat_id):
+        return True
+    try:
+        return configstore.claim_invite(chat_id, username, first_name)
+    except Exception:
+        logger.exception("could not check the invitations for @%s", username)
+        return False
 
 
 def issue_session(admin: Admin) -> str:
@@ -161,7 +205,7 @@ def read_session(cookie: str | None) -> Admin | None:
         return None
 
     chat_id = data.get("id")
-    if not isinstance(chat_id, int) or chat_id not in ADMIN_CHAT_IDS:
+    if not isinstance(chat_id, int) or not _is_admin(chat_id):
         return None
     return Admin(chat_id=chat_id, username=data.get("u", ""), first_name=data.get("n", ""))
 

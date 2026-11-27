@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "_problems.html" import problems_block %}
+{% set active = 'admins' %}
+{% block title %}Доступи{% endblock %}
+
+{% block content %}
+<h1 class="edit__title">Хто може змінювати налаштування</h1>
+<p class="edit__help">
+  Доступ сюди — це водночас і доступ до адмінських команд бота. Telegram не
+  дозволяє боту дізнатися номер акаунта з ніка, тому доступ не надається
+  одразу: ви запрошуєте нік, а людина отримує права, коли вперше ввійде через
+  Telegram на цій сторінці.
+</p>
+
+{{ problems_block(problems) }}
+
+<section class="group">
+  <h2 class="group__title">Запросити</h2>
+  <p class="group__help">
+    Нік — це те, що в Telegram показується як <code>@щось</code> у профілі
+    (Settings → Username). Без ніка запросити неможливо: попросіть людину
+    спершу його встановити.
+  </p>
+
+  <form class="edit invite" method="post" action="/admins/invite">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="edit__label" for="username">Нік у Telegram</label>
+    <input class="edit__line invite__input" id="username" name="username" type="text"
+           value="{{ draft }}" placeholder="@olha_k" spellcheck="false"
+           autocapitalize="none" autocomplete="off">
+    <div class="edit__actions">
+      <button class="button" type="submit">Запросити</button>
+    </div>
+  </form>
+</section>
+
+{% if invites %}
+<section class="group">
+  <h2 class="group__title">Запрошені, але ще не входили</h2>
+  <p class="group__help">
+    Доступу поки немає. Він з'явиться, коли людина відкриє цю сторінку і
+    ввійде через Telegram під цим ніком.
+  </p>
+  <div class="people">
+    {% for invite in invites %}
+    <article class="person person--pending">
+      <p class="person__who"><code>@{{ invite.username }}</code></p>
+      <p class="person__meta">
+        запросив {{ invite.invited_by }} · {{ invite.invited_at.replace('T', ' ') }}
+      </p>
+      <form class="person__act" method="post" action="/admins/revoke">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="username" value="{{ invite.username }}">
+        <button class="link-button" type="submit">Скасувати запрошення</button>
+      </form>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="group">
+  <h2 class="group__title">Мають доступ</h2>
+  <p class="group__help">
+    Права прив'язані до акаунта, а не до ніка: якщо людина згодом змінить нік,
+    доступ залишиться.
+  </p>
+  <div class="people">
+    {% for person in granted %}
+    <article class="person">
+      <p class="person__who">
+        {% if person.username %}<code>@{{ person.username }}</code>{% else %}<code>id {{ person.chat_id }}</code>{% endif %}
+        {% if person.first_name %}<span class="person__name">{{ person.first_name }}</span>{% endif %}
+        {% if person.is_you %}<span class="tag">це ви</span>{% endif %}
+      </p>
+      <p class="person__meta">
+        додав {{ person.added_by }} · {{ person.added_at.replace('T', ' ') }}
+      </p>
+      {% if not person.is_you %}
+      <form class="person__act" method="post" action="/admins/revoke">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="chat_id" value="{{ person.chat_id }}">
+        <button class="link-button" type="submit">Забрати доступ</button>
+      </form>
+      {% endif %}
+    </article>
+    {% endfor %}
+
+    {% for person in from_env %}
+    <article class="person person--fixed">
+      <p class="person__who">
+        <code>id {{ person.chat_id }}</code>
+        {% if person.is_super %}<span class="tag">головний адмін</span>{% endif %}
+        {% if person.is_you %}<span class="tag">це ви</span>{% endif %}
+      </p>
+      <p class="person__meta">задано у <code>.env</code> на сервері</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<p class="footnote">
+  Доступи з <code>.env</code> звідси забрати неможливо — це навмисно: вони
+  залишаються способом повернутися, якщо щось піде не так зі списком вище.
+  Щоб змінити їх, потрібно відредагувати <code>ADMIN_IDS</code> на сервері.
+  Усі зміни доступів видно на сторінці <a href="/history">Зміни</a>.
+</p>
+{% endblock %}

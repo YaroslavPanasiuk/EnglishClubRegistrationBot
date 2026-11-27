@@ -20,7 +20,9 @@ from webapp.app import SignedIn, app
 TOKEN = "123456:TEST-TOKEN-abcdefghijklmnopqrstuvwxyz"
 ADMIN = 388098248
 
-PROTECTED_PATHS = ["/", "/commands", "/history", "/export.json", "/edit/ASK_NAME"]
+PROTECTED_PATHS = [
+    "/", "/commands", "/admins", "/history", "/export.json", "/edit/ASK_NAME",
+]
 PUBLIC_PATHS = ["/login", "/healthz"]
 
 #: Route templates, as FastAPI knows them, classified by who may reach them.
@@ -28,6 +30,7 @@ PUBLIC_PATHS = ["/login", "/healthz"]
 #: anyone on the internet can make.
 PROTECTED_TEMPLATES = {
     "/", "/commands", "/history", "/export.json", "/edit/{key}", "/save/{key}",
+    "/admins", "/admins/invite", "/admins/revoke",
 }
 PUBLIC_TEMPLATES = {"/login", "/healthz", "/auth/telegram", "/logout", "/static/{path:path}"}
 

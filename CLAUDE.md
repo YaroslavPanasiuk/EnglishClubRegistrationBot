@@ -37,6 +37,7 @@ No build step. Deployment is a worker process (`Procfile`).
 | `registry.py` | What every config key means: kind, group, Ukrainian label and help |
 | `configstore.py` | SQLite config store in the shared volume |
 | `botfilters.py` | Message filters that resolve their text per message |
+| `admins.py` | Who counts as an admin: `.env` ids ∪ ids granted in the web UI |
 | `webapp/` | The config web UI (separate container): routes, auth, validation, diff |
 
 ### The spreadsheet is the database
@@ -131,9 +132,31 @@ Event multi-select (`button_how_come`) keeps its state in the inline keyboard it
 
 Conversation state is persisted (`PicklePersistence` into `data/`), so a restart does not drop in-progress registrations.
 
-### Admin surface
+### Who is an admin
 
-`is_admin` checks `config.ADMIN_CHAT_IDS`, which is parsed once at import, tolerates any separator, and always includes `SUPER_ADMIN_ID`. Commands: `/spam_message`, `/cancel`, `/open_registration`, `/close_registration`, `/restart_bot`, `/list_jobs`. The registration-closed flag lives in `data/state.json`, not a global.
+Two sources, different in kind, unioned in `admins.py` — every check goes
+through there so the bot and the web UI cannot disagree:
+
+* `ADMIN_IDS` in `.env`, parsed once at import, tolerating any separator and
+  always including `SUPER_ADMIN_ID`. Not editable from the web, deliberately:
+  it is the way back in if a grant goes wrong.
+* the `admins` table in the config store, granted from the Доступи page.
+
+A bot **cannot** resolve `@username` to a chat id — the Bot API has no such
+call — so granting access by username is an *invitation*, stored in
+`admin_invites` and claimed in `webapp/auth` on that person's first login,
+which is the only moment the username and the chat id arrive together. The
+invitation is consumed there rather than left standing, because a username can
+be released and taken by somebody else.
+
+Nothing caches membership: `admins.granted_ids()` reads the store per call, so
+a revocation lands on the revoked admin's next request rather than at the next
+restart. `webapp/auth.env_admin_ids()` exists so the Доступи page and the
+login check read the same list — the page showing one answer while the door
+enforces another is the bug that shape invites.
+
+`is_admin` in `main.py` consults both, so a web-granted admin can use the bot's
+commands without a restart. Commands: `/spam_message`, `/cancel`, `/open_registration`, `/close_registration`, `/restart_bot`, `/list_jobs`. The registration-closed flag lives in `data/state.json`, not a global.
 
 Broadcasts honour `RetryAfter` and report progress every `BROADCAST_PROGRESS_EVERY` recipients — not once per recipient, which doubled the message volume and the rate-limit pressure.
 

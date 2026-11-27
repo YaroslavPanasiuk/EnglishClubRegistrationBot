@@ -18,8 +18,8 @@
         <time datetime="{{ entry.changed_at }}">{{ entry.changed_at.replace('T', ' ') }}</time>
       </p>
       <h3 class="change__what">
-        {% if entry.key in labels %}{{ labels[entry.key].name_uk }}{% else %}{{ entry.key }}{% endif %}
-        <code class="line__key">{{ entry.key }}</code>
+        {{ entry.title }}
+        {% if entry.show_key %}<code class="line__key">{{ entry.key }}</code>{% endif %}
       </h3>
       {% if entry.old_shown %}
       <p class="change__was">{{ entry.old_shown }}</p>

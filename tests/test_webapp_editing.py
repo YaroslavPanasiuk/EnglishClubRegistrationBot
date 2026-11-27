@@ -328,9 +328,8 @@ class TestTheCommandsPage:
         assert "command__caution" in body
 
     def test_says_how_many_admins_can_use_them(self, signed_in):
-        from config import ADMIN_CHAT_IDS
-
-        assert str(len(ADMIN_CHAT_IDS)) in signed_in.get("/commands").text
+        """Counted from the same list the login check uses, not from .env twice."""
+        assert str(len(auth.all_admin_ids())) in signed_in.get("/commands").text
 
     def test_is_reachable_from_every_page(self, signed_in):
         for path in ("/", "/history", "/edit/ASK_NAME"):

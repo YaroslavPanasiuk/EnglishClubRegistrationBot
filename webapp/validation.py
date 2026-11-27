@@ -240,6 +240,38 @@ def _clashing_label(field: Field, value: str, other_labels: dict[str, str]) -> s
     return None
 
 
+# ----------------------------------------------------------------- usernames --
+
+#: Telegram's own rule: 5-32 characters, letters, digits and underscores, and
+#: it has to start with a letter.
+USERNAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{4,31}$")
+
+
+def check_username(
+    handle: str, *, already_admin: bool = False, already_invited: bool = False
+) -> list[Problem]:
+    """Problems with a username being invited to administer the config.
+
+    The handle is expected normalised (no ``@``, no ``t.me/``, casefolded), so
+    what is checked here is what will be compared against the login payload.
+    """
+    if not handle:
+        return [_error("Вкажіть нік у Telegram, наприклад @olha_k.")]
+    if not USERNAME_PATTERN.match(handle):
+        return [
+            _error(
+                "Нік у Telegram складається з 5–32 латинських літер, цифр і "
+                "підкреслень та починається з літери. Перевірте, чи це справді "
+                "нік, а не ім'я."
+            )
+        ]
+    if already_admin:
+        return [_error(f"@{handle} уже має доступ.")]
+    if already_invited:
+        return [_error(f"@{handle} уже запрошено — запрошення чекає на перший вхід.")]
+    return []
+
+
 # ------------------------------------------------------------------ options --
 
 

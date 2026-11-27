@@ -35,7 +35,9 @@ from webapp.auth import (
     SESSION_MAX_AGE,
     Admin,
     AuthError,
+    all_admin_ids,
     csrf_is_valid,
+    env_admin_ids,
     issue_csrf,
     issue_session,
     read_session,
@@ -282,6 +284,117 @@ async def index(request: Request, admin: SignedIn, saved: str | None = None):
     )
 
 
+# ------------------------------------------------------------------ admins --
+
+
+def _admins_page(
+    request: Request,
+    admin: Admin,
+    problems: list[validation.Problem] | None = None,
+    draft: str = "",
+) -> HTMLResponse:
+    from config import SUPER_ADMIN_CHAT_ID
+
+    granted = configstore.admins()
+    return templates.TemplateResponse(
+        request,
+        "admins.html",
+        {
+            "admin": admin,
+            # Shown first, and not revocable here: .env is the way back in.
+            "from_env": [
+                {
+                    "chat_id": chat_id,
+                    "is_super": chat_id == SUPER_ADMIN_CHAT_ID,
+                    "is_you": chat_id == admin.chat_id,
+                }
+                for chat_id in sorted(env_admin_ids())
+            ],
+            "granted": [entry | {"is_you": entry["chat_id"] == admin.chat_id}
+                        for entry in granted],
+            "invites": configstore.admin_invites(),
+            "problems": problems or [],
+            "draft": draft,
+            "csrf": issue_csrf(admin),
+        },
+    )
+
+
+@app.get("/admins", response_class=HTMLResponse)
+async def admins_page(request: Request, admin: SignedIn):
+    return _admins_page(request, admin)
+
+
+@app.post("/admins/invite", response_class=HTMLResponse)
+async def invite_admin(
+    request: Request,
+    admin: SignedIn,
+    username: Annotated[str, Form()] = "",
+    csrf: Annotated[str, Form()] = "",
+):
+    """Invite a username. It becomes access on that person's first login."""
+    if not csrf_is_valid(csrf, admin):
+        raise HTTPException(status_code=400, detail="Форма застаріла. Відкрийте її заново.")
+
+    handle = configstore.normalise_username(username)
+    invited = {entry["username"] for entry in configstore.admin_invites()}
+    granted = {entry["username"] for entry in configstore.admins()}
+    problems = validation.check_username(
+        handle,
+        already_admin=handle in granted,
+        already_invited=handle in invited,
+    )
+    if validation.blocking(problems):
+        return _admins_page(request, admin, problems, draft=username)
+
+    configstore.invite_admin(handle, admin.username or str(admin.chat_id))
+    return RedirectResponse(f"/admins?invited={handle}", status_code=303)
+
+
+@app.post("/admins/revoke", response_class=HTMLResponse)
+async def revoke_admin(
+    request: Request,
+    admin: SignedIn,
+    chat_id: Annotated[str, Form()] = "",
+    username: Annotated[str, Form()] = "",
+    csrf: Annotated[str, Form()] = "",
+):
+    """Take back access, or cancel an invitation that has not been used."""
+    if not csrf_is_valid(csrf, admin):
+        raise HTTPException(status_code=400, detail="Форма застаріла. Відкрийте її заново.")
+
+    author = admin.username or str(admin.chat_id)
+
+    if username:
+        configstore.cancel_invite(username, author)
+        return RedirectResponse("/admins", status_code=303)
+
+    try:
+        target = int(chat_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Некоректний ідентифікатор.") from None
+
+    if target == admin.chat_id:
+        return _admins_page(
+            request, admin,
+            [validation.Problem("error", "Не можна забрати доступ у себе.")],
+        )
+    if target in env_admin_ids():
+        # Not ours to take: it comes from ADMIN_IDS, and pretending otherwise
+        # would show a revocation that the next request undoes.
+        return _admins_page(
+            request, admin,
+            [validation.Problem(
+                "error",
+                "Цей доступ задано у файлі .env на сервері, тому звідси його не "
+                "забрати. Приберіть ідентифікатор з ADMIN_IDS і перезапустіть бота.",
+            )],
+        )
+
+    configstore.revoke_admin(target, author)
+    return RedirectResponse("/admins", status_code=303)
+
+
 @app.get("/commands", response_class=HTMLResponse)
 async def commands(request: Request, admin: SignedIn):
     """What the bot can be told to do.
@@ -290,8 +403,6 @@ async def commands(request: Request, admin: SignedIn):
     registered for it, which is a change in the bot's code rather than in its
     configuration.
     """
-    from config import ADMIN_CHAT_IDS
-
     return templates.TemplateResponse(
         request,
         "commands.html",
@@ -299,7 +410,7 @@ async def commands(request: Request, admin: SignedIn):
             "admin": admin,
             "admin_commands": registry.admin_commands(),
             "public_commands": registry.public_commands(),
-            "admin_count": len(ADMIN_CHAT_IDS),
+            "admin_count": len(all_admin_ids()),
         },
     )
 
@@ -310,6 +421,7 @@ async def history(request: Request, admin: SignedIn):
     entries = []
     for entry in raw:
         field = registry.get(entry["key"])
+        is_access = entry["key"] == configstore.ADMIN_AUDIT_KEY
         entries.append(
             entry
             | {
@@ -317,6 +429,12 @@ async def history(request: Request, admin: SignedIn):
                 # the options, not the array.
                 "old_shown": _for_reading(field, entry["old_value"]),
                 "new_shown": _for_reading(field, entry["new_value"]),
+                # An access change is not a text, so it has no key worth showing
+                # and nothing to revert to -- access is managed on its own page.
+                "title": "Доступи" if is_access else (
+                    field.name_uk if field else entry["key"]
+                ),
+                "show_key": not is_access,
                 "revertable": field is not None and entry["old_value"] is not None,
             }
         )
