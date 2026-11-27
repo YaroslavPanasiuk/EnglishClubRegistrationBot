@@ -138,3 +138,64 @@ native review:
 - `UNEXPECTED_ERROR` — shown when a handler raises
 
 `pytest -rs` lists whatever is still pending.
+
+## Configuration web UI
+
+A second container serves a Ukrainian page where admins read (and, from the next
+phase, edit) everything the bot says. It shares only the data volume with the
+bot, so a fault in the web UI cannot stop registrations.
+
+```bash
+pip install -r requirements-web.txt
+BOT_USERNAME=YourBotName uvicorn webapp.app:app --reload   # locally
+./run-web.sh                                               # in a container
+```
+
+`run-web.sh` deliberately does **not** publish a host port. Caddy reaches the
+container over a shared Docker network, so the only route in is through the
+reverse proxy with TLS:
+
+```bash
+docker network connect registration_web caddy
+```
+
+Then add to the Caddyfile:
+
+```caddyfile
+englishclub.yarosiuk.duckdns.org {
+    encode zstd gzip
+    reverse_proxy registration_config:8000
+}
+```
+
+### Before the login button works
+
+1. Point the subdomain at the server (any `*.yarosiuk.duckdns.org` resolves to
+   the same address, so nothing extra is needed for DuckDNS).
+2. Add `BOT_USERNAME=<bot name without @>` to `.env`.
+3. Tell BotFather the domain: `/setdomain`, then
+   `englishclub.yarosiuk.duckdns.org`. The Telegram Login Widget silently
+   refuses to render for an unregistered domain, so this step is not optional.
+
+Access is gated on `ADMIN_IDS`: the widget's signature is verified against the
+bot token, the payload's age is checked, and the id must be an admin. Sessions
+are signed cookies, and admin membership is re-checked on every request — so
+removing someone from `ADMIN_IDS` locks them out immediately.
+
+`SESSION_SECRET` is optional; without it a key is derived from the bot token,
+which means rotating the token signs everyone out.
+
+Note that stock Caddy has no rate limiting (it needs a plugin), so there is none
+in front of the login endpoint. The endpoint only accepts Telegram-signed
+payloads, but add the plugin if you want the extra layer.
+
+### Migrating configuration off the spreadsheet
+
+```bash
+python migrate_config.py --check    # report, change nothing
+python migrate_config.py            # import, then verify the round trip
+```
+
+Until this runs there is no database and the bot reads `data/texts.json` exactly
+as before. Afterwards the database wins, the JSON file remains the fallback, and
+edits reach the running bot within about 15 seconds without a restart.

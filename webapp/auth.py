@@ -1,0 +1,173 @@
+"""Telegram Login Widget verification and session cookies.
+
+The widget hands back a signed payload. Verification follows Telegram's rule:
+build a newline-joined ``key=value`` string of every field except ``hash``, in
+alphabetical order, and compare an HMAC-SHA256 of it -- keyed by the SHA256 of
+the bot token -- against the ``hash`` field.
+
+Three checks matter, and skipping any one of them makes the whole thing
+decorative:
+
+* the signature, or anyone could post ``?id=<an admin's id>`` and be let in;
+* ``auth_date`` freshness, or a captured login URL works forever;
+* membership of ADMIN_CHAT_IDS, or any Telegram user with a valid signature is
+  an editor.
+
+Sessions are a signed, timestamped cookie rather than server state, so the
+container can restart without logging everyone out. The cookie carries only the
+chat id, which is re-checked against ADMIN_CHAT_IDS on every request -- removing
+someone from ADMIN_IDS locks them out immediately rather than when their cookie
+expires.
+"""
+
+import hashlib
+import hmac
+import logging
+import os
+import time
+from dataclasses import dataclass
+
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from config import ADMIN_CHAT_IDS, BOT_TOKEN
+
+logger = logging.getLogger(__name__)
+
+SESSION_COOKIE = "ec_session"
+#: How long a login stays valid before the widget has to be used again.
+SESSION_MAX_AGE = 12 * 60 * 60
+#: How old the widget's payload may be. The redirect is immediate, so this only
+#: needs to cover a slow hop; a captured URL stops working quickly.
+AUTH_DATE_MAX_AGE = 300
+
+#: Fields the widget sends. Anything else in the query string is ignored rather
+#: than folded into the check string, so an attacker cannot pad the payload.
+WIDGET_FIELDS = (
+    "auth_date",
+    "first_name",
+    "id",
+    "last_name",
+    "photo_url",
+    "username",
+)
+
+
+class AuthError(Exception):
+    """Login could not be verified. The message is safe to show a user."""
+
+
+@dataclass(frozen=True, slots=True)
+class Admin:
+    chat_id: int
+    username: str
+    first_name: str
+
+    @property
+    def display_name(self) -> str:
+        return self.first_name or self.username or str(self.chat_id)
+
+
+def _session_secret() -> str:
+    """Key for signing session cookies.
+
+    Derived from the bot token when SESSION_SECRET is unset, so the app works
+    without extra configuration. It is a separate value from the token itself:
+    a leaked session key must not be usable against the Telegram API.
+    """
+    configured = os.getenv("SESSION_SECRET")
+    if configured:
+        return configured
+    if not BOT_TOKEN:
+        raise AuthError("neither SESSION_SECRET nor BOT_TOKEN is configured")
+    return hmac.new(
+        BOT_TOKEN.encode(), b"english-club-config-session", hashlib.sha256
+    ).hexdigest()
+
+
+def _serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(_session_secret(), salt="ec-config-session")
+
+
+def verify_widget_payload(params: dict[str, str], *, now: float | None = None) -> Admin:
+    """Check a Telegram Login Widget payload and return the admin it belongs to."""
+    if not BOT_TOKEN:
+        raise AuthError("BOT_TOKEN is not configured, so logins cannot be verified")
+
+    received_hash = params.get("hash")
+    if not received_hash:
+        raise AuthError("Відповідь Telegram не містить підпису.")
+
+    pairs = [f"{name}={params[name]}" for name in WIDGET_FIELDS if params.get(name)]
+    if not pairs:
+        raise AuthError("Відповідь Telegram порожня.")
+    check_string = "\n".join(pairs)
+
+    secret_key = hashlib.sha256(BOT_TOKEN.encode()).digest()
+    expected = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, received_hash):
+        logger.warning("rejected a login with a bad signature")
+        raise AuthError("Підпис Telegram не підтверджено.")
+
+    try:
+        auth_date = int(params["auth_date"])
+    except (KeyError, ValueError) as exc:
+        raise AuthError("Некоректна дата входу.") from exc
+
+    age = (time.time() if now is None else now) - auth_date
+    if age > AUTH_DATE_MAX_AGE:
+        raise AuthError("Термін дії входу вичерпано. Спробуйте ще раз.")
+    if age < -AUTH_DATE_MAX_AGE:
+        raise AuthError("Дата входу в майбутньому. Перевірте годинник.")
+
+    try:
+        chat_id = int(params["id"])
+    except (KeyError, ValueError) as exc:
+        raise AuthError("Некоректний ідентифікатор користувача.") from exc
+
+    if chat_id not in ADMIN_CHAT_IDS:
+        logger.warning("rejected a verified login from non-admin %s", chat_id)
+        raise AuthError("Цей акаунт не має доступу до налаштувань.")
+
+    admin = Admin(
+        chat_id=chat_id,
+        username=params.get("username", ""),
+        first_name=params.get("first_name", ""),
+    )
+    logger.info("admin %s signed in", admin.chat_id)
+    return admin
+
+
+def issue_session(admin: Admin) -> str:
+    return _serializer().dumps({"id": admin.chat_id, "u": admin.username,
+                                "n": admin.first_name})
+
+
+def read_session(cookie: str | None) -> Admin | None:
+    """Return the signed-in admin, or None.
+
+    Admin membership is re-checked here rather than trusted from the cookie, so
+    revoking someone's access takes effect on their next request.
+    """
+    if not cookie:
+        return None
+    try:
+        data = _serializer().loads(cookie, max_age=SESSION_MAX_AGE)
+    except SignatureExpired:
+        return None
+    except BadSignature:
+        logger.warning("discarded a session cookie with an invalid signature")
+        return None
+    except AuthError:
+        return None
+
+    chat_id = data.get("id")
+    if not isinstance(chat_id, int) or chat_id not in ADMIN_CHAT_IDS:
+        return None
+    return Admin(chat_id=chat_id, username=data.get("u", ""), first_name=data.get("n", ""))
+
+
+def sign_widget_payload(params: dict[str, str], bot_token: str) -> str:
+    """Produce the hash Telegram would send. For tests and local development."""
+    pairs = [f"{name}={params[name]}" for name in WIDGET_FIELDS if params.get(name)]
+    secret_key = hashlib.sha256(bot_token.encode()).digest()
+    return hmac.new(secret_key, "\n".join(pairs).encode(), hashlib.sha256).hexdigest()

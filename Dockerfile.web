@@ -1,0 +1,26 @@
+# The configuration web UI. Separate from the bot so a fault here cannot stop
+# registrations; the two share only the data volume.
+FROM docker.io/library/python:3.12-alpine
+
+RUN adduser -D -u 10001 web
+
+WORKDIR /app
+
+COPY requirements.txt requirements-web.txt ./
+RUN pip install --no-cache-dir -r requirements-web.txt
+
+COPY --chown=web:web . .
+
+RUN mkdir -p /app/data && chown -R web:web /app/data
+
+USER web
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=4).status==200 else 1)"
+
+# One worker: the store is SQLite and the writer should be single. --proxy-headers
+# so request URLs are correct behind Caddy.
+CMD ["uvicorn", "webapp.app:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]

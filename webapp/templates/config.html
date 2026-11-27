@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% set active = 'config' %}
+{% block title %}Тексти бота{% endblock %}
+
+{% block content %}
+<section class="opening">
+  <p class="opening__cue">Перше, що бачить студент</p>
+  <div class="opening__line">{{ greeting }}</div>
+</section>
+
+{% if not store_is_live %}
+<p class="notice">
+  Значення поки що читаються з таблиці. Після переходу на базу налаштувань їх
+  можна буде змінювати тут.
+</p>
+{% endif %}
+
+<nav class="jump">
+  {% for section in sections %}
+  <a href="#{{ section.id }}">{{ section.title }}</a>
+  {% endfor %}
+</nav>
+
+{% for section in sections %}
+<section class="group" id="{{ section.id }}">
+  <h2 class="group__title">{{ section.title }}</h2>
+  <p class="group__help">{{ section.help }}</p>
+
+  <div class="lines">
+    {% for entry in section.entries %}
+    {% set field = entry.field %}
+    <article class="line {% if field.is_list %}line--list{% endif %}">
+      <div class="line__cue">
+        {%- if section.numbered and field.label_uk[0].isdigit() -%}
+          {{ field.label_uk.split('.')[0] }}
+        {%- endif -%}
+      </div>
+
+      <div class="line__body">
+        <h3 class="line__label">
+          {% if section.numbered and field.label_uk[0].isdigit() %}
+            {{ field.label_uk.split('. ', 1)[1] }}
+          {% else %}
+            {{ field.label_uk }}
+          {% endif %}
+          <code class="line__key">{{ field.key }}</code>
+          {% if field.admin_only %}<span class="tag">лише адміни</span>{% endif %}
+        </h3>
+
+        {% if field.is_list %}
+          {% if entry.options %}
+          <div class="keys" role="list" aria-label="Кнопки, які побачить користувач">
+            {% for row in entry.rows %}
+            <div class="keys__row">
+              {% for label in row %}<span class="keys__key" role="listitem">{{ label }}</span>{% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+          <p class="line__count">{{ entry.options | length }} варіантів</p>
+          {% else %}
+          <p class="line__empty">Список порожній — бот покаже питання без кнопок.</p>
+          {% endif %}
+        {% elif entry.missing %}
+          <p class="line__empty">Значення не задане — бот покаже «[{{ field.key }}]».</p>
+        {% elif entry.preview %}
+          <div class="line__text">{{ entry.preview }}</div>
+          <details class="source">
+            <summary>Показати розмітку</summary>
+            <pre class="source__raw">{{ entry.value }}</pre>
+          </details>
+        {% else %}
+          <div class="line__text {% if field.kind == Kind.BUTTON or field.kind == Kind.ANSWER %}line__text--short{% endif %}">{{ entry.value }}</div>
+        {% endif %}
+
+        <p class="line__note">{{ field.help_uk }}</p>
+
+        {% if field.placeholders %}
+        <p class="line__note line__note--rule">
+          Обов'язково залиште
+          {% for placeholder in field.placeholders %}<code>{{ placeholder }}</code>{% if not loop.last %} та {% endif %}{% endfor %}
+          — без цього розсилка або питання зламається.
+        </p>
+        {% endif %}
+
+        {% if field.option_hint_uk %}
+        <p class="line__note">{{ field.option_hint_uk }}</p>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+
+{% if deprecated %}
+<section class="group group--retired" id="retired">
+  <h2 class="group__title">Більше не використовується</h2>
+  <p class="group__help">
+    Бот ці значення не читає. Вони збережені, щоб нічого не втратити, і їх можна
+    видалити.
+  </p>
+  <div class="lines">
+    {% for entry in deprecated %}
+    <article class="line">
+      <div class="line__cue"></div>
+      <div class="line__body">
+        <h3 class="line__label">
+          {{ entry.field.label_uk }}
+          <code class="line__key">{{ entry.field.key }}</code>
+        </h3>
+        <div class="line__text line__text--short">{{ entry.value }}</div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

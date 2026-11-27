@@ -80,14 +80,29 @@ def _resolve(path: str | Path | None) -> Path:
 
 
 def connect(path: str | Path | None = None, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open the store. Read-only connections never create or modify the file.
+
+    That matters because sqlite3.connect() creates an empty database as a side
+    effect: simply asking for the version on a machine that has not been
+    migrated yet would otherwise litter an empty, schema-less file and then log
+    an error on every subsequent read.
+    """
     resolved = _resolve(path)
+    if read_only:
+        if not resolved.exists():
+            raise sqlite3.OperationalError(f"{resolved} does not exist")
+        connection = sqlite3.connect(
+            f"file:{resolved}?mode=ro", uri=True, timeout=10, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        return connection
+
     os.makedirs(resolved.parent, exist_ok=True)
     connection = sqlite3.connect(resolved, timeout=10, isolation_level=None)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA foreign_keys=ON")
-    if not read_only:
-        connection.execute("PRAGMA synchronous=NORMAL")
+    connection.execute("PRAGMA synchronous=NORMAL")
     return connection
 
 
@@ -104,7 +119,13 @@ def _now() -> str:
 
 
 def config_version(path: str | Path | None = None) -> int:
-    """Monotonic counter the bot polls to notice edits."""
+    """Monotonic counter the bot polls to notice edits.
+
+    Returns 0 for a store that does not exist yet, without creating one and
+    without logging: an unmigrated machine is an expected state, not a fault.
+    """
+    if not _resolve(path).exists():
+        return 0
     try:
         with connect(path, read_only=True) as connection:
             row = connection.execute(
@@ -142,6 +163,8 @@ def exists(path: str | Path | None = None) -> bool:
 
 def all_texts(path: str | Path | None = None) -> dict[str, str]:
     """Every scalar setting, as the bot's text store wants it."""
+    if not _resolve(path).exists():
+        return {}
     with connect(path, read_only=True) as connection:
         return {
             row["key"]: row["value"]
@@ -152,6 +175,8 @@ def all_texts(path: str | Path | None = None) -> dict[str, str]:
 def all_options(path: str | Path | None = None) -> dict[str, list[tuple[str, str]]]:
     """``{key: [(option_id, label), ...]}`` in display order."""
     result: dict[str, list[tuple[str, str]]] = {}
+    if not _resolve(path).exists():
+        return result
     with connect(path, read_only=True) as connection:
         for row in connection.execute(
             "SELECT key, option_id, label FROM options ORDER BY key, position"
@@ -165,6 +190,8 @@ def option_labels(key: str, path: str | Path | None = None) -> list[str]:
 
 
 def commands(path: str | Path | None = None) -> list[dict]:
+    if not _resolve(path).exists():
+        return []
     with connect(path, read_only=True) as connection:
         return [
             dict(row)
@@ -176,6 +203,8 @@ def commands(path: str | Path | None = None) -> list[dict]:
 
 
 def audit_log(limit: int = 100, path: str | Path | None = None) -> list[dict]:
+    if not _resolve(path).exists():
+        return []
     with connect(path, read_only=True) as connection:
         return [
             dict(row)

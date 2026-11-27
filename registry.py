@@ -84,6 +84,10 @@ class Field:
     deprecated: bool = False
     #: Set for LIST fields: a hint shown above the option editor.
     option_hint_uk: str = ""
+    #: Set for LIST fields: how many buttons per row the bot shows, so the UI
+    #: can preview the keyboard as it will actually appear. Mirrors the column
+    #: argument in main.py's keyboard calls.
+    columns: int = 1
 
     @property
     def is_list(self) -> bool:
@@ -310,6 +314,7 @@ FIELDS: tuple[Field, ...] = (
         "Курси",
         "Кнопки у питанні про курс. Показуються по три в рядку.",
         option_hint_uk="Можна додавати не лише числа, наприклад «Школяр».",
+        columns=3,
     ),
     Field(
         "ENGLISH_LEVELS", Kind.LIST, Group.LISTS,
@@ -321,6 +326,7 @@ FIELDS: tuple[Field, ...] = (
         "ADVERTISEMENTS", Kind.LIST, Group.LISTS,
         "Звідки дізнались",
         "Кнопки у питанні про джерело інформації. Показуються по дві в рядку.",
+        columns=2,
     ),
     Field(
         "ATTITUDES", Kind.LIST, Group.LISTS,
@@ -333,6 +339,7 @@ FIELDS: tuple[Field, ...] = (
         "Події, які можна відмітити у питанні «які саме». Вибір кількох.",
         option_hint_uk="Порядок = порядок кнопок. Можна змінювати безпечно: "
                        "бот запам'ятовує подію, а не її номер.",
+        columns=2,
     ),
 
     # ------------------------------------------------------------- answers --

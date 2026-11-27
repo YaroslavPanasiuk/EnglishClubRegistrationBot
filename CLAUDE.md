@@ -34,6 +34,10 @@ No build step. Deployment is a worker process (`Procfile`).
 | `validators.py` | Phone and name normalisation |
 | `state.py` | Bot state that outlives the process |
 | `main.py` | Handlers and wiring |
+| `registry.py` | What every config key means: kind, group, Ukrainian label and help |
+| `configstore.py` | SQLite config store in the shared volume |
+| `botfilters.py` | Message filters that resolve their text per message |
+| `webapp/` | The config web UI (separate container) |
 
 ### The spreadsheet is the database
 
@@ -62,14 +66,37 @@ Sheet cells are always strings; chat ids are ints. Compare them through `models.
 
 Rows arrive ragged (the API omits trailing empty cells), so `Student.from_row` pads. It rejects rows *longer* than `FIELDS`, and `store._to_students` truncates-with-a-warning rather than dropping a student.
 
+### Configuration lives in a database, described by a registry
+
+`registry.py` is the single description of the config surface: for each key, its
+kind, section, Ukrainian label, help text, required placeholders, and (for
+lists) how many buttons per row the bot shows. The web UI renders its forms and
+validation from it, and tests fail if code reads a key the registry does not
+describe, or if the registry describes a key nobody reads.
+
+Values live in `configstore` (SQLite, in the shared data volume). Lists are
+**rows**, not a `;`-joined cell, and each option carries a stable id used as
+inline-keyboard callback data — so reordering a list cannot repoint a keyboard
+already sitting in someone's chat. `migrate_config.py` performs the one-off
+import; until it runs, the bot reads `data/texts.json` as before.
+
+Never render a config value with `|safe`. The three HTML fields go through
+`webapp/telegram_html.render`, which re-emits Telegram's tag subset against a
+whitelist and vets `href` schemes; whoever can edit the config must not thereby
+be able to inject into the admin page.
+
 ### Text indirection
 
 `texts.get_text(KEY)` reads an in-memory dict; `texts.get_list(KEY)` splits a multiple-choice cell on `;`. A key with no spreadsheet row falls back to `texts.FALLBACKS`, then to a visible `[KEY]` placeholder. When you add a `get_text` call for a new key, add it to `FALLBACKS` **and** tell the user to add a spreadsheet row — `tests/test_text_keys.py` enforces that every referenced key resolves.
 
-Menu buttons are matched with `filters.Regex(exact_match(key))`, built at handler-registration time. So:
-- Changing a button label in the spreadsheet requires a bot restart.
-- Labels go through `re.escape` — they are edited by non-technical people and may contain regex metacharacters.
-- A new menu button needs a spreadsheet row, a handler, an entry in `main.MENU_HANDLERS`, and one in `keyboards.MENU_BUTTON_KEYS`.
+Menu buttons are matched with `botfilters.TextEquals(key)`, which resolves the
+label **per message**. That is what lets a config edit take effect without
+restarting the bot, and it is why no label ever goes into a regex. A repeating
+job calls `texts.refresh_if_stale()`, which reloads when the store's version
+counter moves.
+
+A new menu button needs a registry field, a handler, an entry in
+`main.MENU_HANDLERS`, and one in `keyboards.MENU_BUTTON_KEYS`.
 
 ### Registration flow
 
