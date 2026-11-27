@@ -1,14 +1,17 @@
 #!/usr/bin/env sh
-# Build and run the bot.
+# Build and (re)start the bot in a container.
 #
 # Changes from the original one-liner:
 #   --env-file          config is no longer baked into the image
 #   named volume        replaces "./data", which is also a podman-ism
-#   --restart           /restart_bot now exits cleanly and relies on this
+#   -d --restart        survives the shell exiting, and a host reboot
 #   key via env var     the key never enters the image and needs no mount
 set -eu
 
 cd "$(dirname "$0")"
+
+NAME=registration_bot
+VOLUME=registration_bot_data
 
 if [ ! -f .env ]; then
     echo "error: .env is missing (copy .env.example and fill it in)" >&2
@@ -20,32 +23,40 @@ if [ ! -f service-account.json ]; then
     exit 1
 fi
 
-docker build -t registration_bot .
+docker build -t "$NAME" .
 
-# data/ is a named volume, not a bind mount. Under rootless Docker the host
-# user maps to container uid 0, so a host-owned bind mount is unwritable by the
-# image's unprivileged "bot" user -- and the failure surfaces late, as a
+# Replace any previous container. --rm cannot be combined with --restart
+# ("conflicting options"), so the old one is removed explicitly instead.
+if [ -n "$(docker ps -aq --filter "name=^${NAME}\$")" ]; then
+    echo "removing the previous container"
+    docker rm -f "$NAME" > /dev/null
+fi
+
+# data/ is a named volume, not a bind mount. The image runs as an unprivileged
+# user, and a host-owned bind mount is unwritable to it either way: under
+# rootless Docker the host user maps to container uid 0, and under a root daemon
+# the host directory ends up owned by root. The failure surfaces late, as a
 # PermissionError while saving the texts mirror. A named volume is owned by the
-# container user, so it works under both rootless and conventional daemons.
+# container user and works under both.
 #
 # To inspect it:
 #   docker run --rm -v registration_bot_data:/d alpine ls -la /d
 #   docker cp registration_bot:/app/data/students.csv .
 #
-# The key is passed as a base64 env var rather than bind-mounted. Under a
-# runtime with uid remapping, a mounted 0600 key shows up owned by a different
-# uid inside the container and is unreadable -- which then falls back to the
-# cached texts and *looks* like a successful start. This keeps the key file at
-# 0600 on disk, out of the image, and readable by the process regardless of uid.
+# The key is passed base64-encoded in an env var rather than bind-mounted, so it
+# stays 0600 on disk, never enters the image, and does not depend on uid mapping.
 SERVICE_ACCOUNT_JSON_B64="$(base64 -w0 service-account.json)"
 export SERVICE_ACCOUNT_JSON_B64
 
-exec docker run \
-    --name registration_bot \
-    --rm \
+docker run \
+    --detach \
+    --name "$NAME" \
     --env-file .env \
     --env SERVICE_ACCOUNT_JSON_B64 \
     --restart unless-stopped \
     --sysctl net.ipv6.conf.all.disable_ipv6=1 \
-    -v registration_bot_data:/app/data \
-    registration_bot
+    -v "$VOLUME:/app/data" \
+    "$NAME" > /dev/null
+
+echo "started. follow the log with:"
+echo "  docker logs -f $NAME"
