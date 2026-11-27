@@ -152,14 +152,11 @@ BOT_USERNAME=YourBotName uvicorn webapp.app:app --reload   # locally
 ```
 
 `run-web.sh` deliberately does **not** publish a host port. Caddy reaches the
-container over a shared Docker network, so the only route in is through the
-reverse proxy with TLS:
+container by name over a shared Docker network, so the only route in is through
+the reverse proxy with TLS. The script joins whichever network the `caddy`
+container is already on; set `WEB_NETWORK` to override.
 
-```bash
-docker network connect registration_web caddy
-```
-
-Then add to the Caddyfile:
+Add to the Caddyfile and reload:
 
 ```caddyfile
 englishclub.yarosiuk.duckdns.org {
@@ -170,12 +167,13 @@ englishclub.yarosiuk.duckdns.org {
 
 ### Before the login button works
 
-1. Point the subdomain at the server (any `*.yarosiuk.duckdns.org` resolves to
-   the same address, so nothing extra is needed for DuckDNS).
-2. Add `BOT_USERNAME=<bot name without @>` to `.env`.
-3. Tell BotFather the domain: `/setdomain`, then
+1. Add `BOT_USERNAME=<bot name without @>` to `.env`.
+2. Tell BotFather the domain: `/setdomain`, then
    `englishclub.yarosiuk.duckdns.org`. The Telegram Login Widget silently
    refuses to render for an unregistered domain, so this step is not optional.
+
+No DNS work is needed: a DuckDNS account answers for every subdomain of its
+name, so `englishclub.yarosiuk.duckdns.org` already resolves to the server.
 
 Access is gated on `ADMIN_IDS`: the widget's signature is verified against the
 bot token, the payload's age is checked, and the id must be an admin. Sessions

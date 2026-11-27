@@ -9,7 +9,13 @@ cd "$(dirname "$0")"
 
 NAME=registration_config
 VOLUME=registration_bot_data
-NETWORK=registration_web
+
+# Join whichever network the reverse proxy is already on, so it can reach this
+# container by name. Override with WEB_NETWORK if there is no caddy container.
+NETWORK="${WEB_NETWORK:-$(docker inspect caddy \
+    --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' \
+    2>/dev/null | head -1)}"
+NETWORK="${NETWORK:-registration_web}"
 
 if [ ! -f .env ]; then
     echo "error: .env is missing" >&2
@@ -40,5 +46,7 @@ docker run \
     "$NAME" > /dev/null
 
 echo "started on the '$NETWORK' network as '$NAME:8000'."
-echo "Caddy must join that network to reach it:"
-echo "  docker network connect $NETWORK caddy"
+echo "Add to the Caddyfile, then reload Caddy:"
+echo "  englishclub.yarosiuk.duckdns.org {"
+echo "      reverse_proxy $NAME:8000"
+echo "  }"
