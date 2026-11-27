@@ -1,5 +1,8 @@
 -r requirements.txt
 pytest==8.3.3
+# Randomises test order, so a leaked module-level cache fails loudly instead of
+# passing by accident. The suite is verified order-independent.
+pytest-randomly==3.16.0
 # Pinned: ruff's default rule set changes between releases, and ruff.toml
 # selects rules explicitly so CI and a local run agree.
 ruff==0.17.6

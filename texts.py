@@ -1,11 +1,18 @@
 """In-memory store for the bot's user-facing strings.
 
-Every string the bot says lives in the spreadsheet, is mirrored to
-``data/texts.json`` by the startup sync, and is read from here.
+Values come from the config database (``configstore``), which the config web UI
+writes. ``data/texts.json`` is the fallback: it is the export the database
+produces, and historically the mirror of the spreadsheet, so a database that is
+missing or unreadable degrades to the last known-good copy rather than to
+nothing. ``FALLBACKS`` below is the last resort.
 
-The file used to be opened and JSON-parsed on *every* ``get_text`` call --
-building the main menu alone cost seven reads, on every menu display. It is now
-parsed once into a module-level dict; call ``reload()`` after rewriting the file.
+Lookups are served from a module-level dict. The file used to be opened and
+JSON-parsed on *every* ``get_text`` call -- building the main menu alone cost
+seven reads, on every menu display.
+
+Call ``reload()`` after the configuration changes; ``refresh_if_stale()`` does
+that automatically when the database's version counter has moved, which is how
+an edit in the web UI reaches a running bot without a restart.
 """
 
 import json
@@ -13,6 +20,8 @@ import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
+
+import configstore
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +44,9 @@ FALLBACKS: dict[str, str] = {
 }
 
 _texts: dict[str, str] = {}
+_options: dict[str, list[tuple[str, str]]] = {}
 _loaded = False
+_version: int | None = None
 
 
 def reload(path: Path | None = None) -> bool:
@@ -48,8 +59,30 @@ def reload(path: Path | None = None) -> bool:
     the module constant (tests, or a future --data-dir flag) actually takes
     effect. A default argument would have frozen it at import.
     """
-    global _loaded
+    global _loaded, _version
     path = Path(path) if path is not None else TEXTS_PATH
+
+    if configstore.exists():
+        try:
+            from_db = configstore.all_texts()
+            options = configstore.all_options()
+        except Exception as exc:  # sqlite errors, a corrupt file, a bad schema
+            logger.error("could not read the config database (%s); falling back to %s", exc, path)
+        else:
+            _texts.clear()
+            _texts.update(from_db)
+            _options.clear()
+            _options.update(options)
+            for key, entries in options.items():
+                _texts[key] = "; ".join(label for _, label in entries)
+            _loaded = True
+            _version = configstore.config_version()
+            logger.info(
+                "loaded %d settings and %d lists from the config database",
+                len(from_db), len(options),
+            )
+            return bool(_texts)
+
     try:
         with open(path, encoding="UTF-8") as handle:
             content = json.load(handle)
@@ -69,7 +102,9 @@ def reload(path: Path | None = None) -> bool:
 
     _texts.clear()
     _texts.update({str(k): "" if v is None else str(v) for k, v in content.items()})
+    _options.clear()
     _loaded = True
+    _version = None
     logger.info("loaded %d texts from %s", len(_texts), path)
     return bool(_texts)
 
@@ -103,14 +138,47 @@ def get_text(key: str) -> str:
 
 
 def get_list(key: str) -> list[str]:
-    """Split a multiple-choice cell into its options.
+    """The options for a multiple-choice question, in display order.
 
-    Option sets (universities, courses, English levels, ...) are stored as a
-    single cell separated by ``"; "``. Blank entries are dropped so a trailing
-    separator in the spreadsheet cannot produce an empty button.
+    Served from real option rows when the database is in use. The split is the
+    fallback path, for values that came from the flat JSON mirror where a list
+    is one ``"; "``-joined cell; blanks are dropped so a trailing separator
+    cannot produce an empty button.
     """
+    if not _loaded:
+        reload()
+    if key in _options:
+        return [label for _, label in _options[key]]
     raw = get_text(key)
     return [part.strip() for part in raw.split(";") if part.strip()]
+
+
+def get_options(key: str) -> list[tuple[str, str]]:
+    """``(option_id, label)`` pairs, for callback data that survives reordering.
+
+    Falls back to positional ids when only the flat mirror is available, which
+    is the old behaviour.
+    """
+    if not _loaded:
+        reload()
+    if key in _options:
+        return list(_options[key])
+    return [(str(index), label) for index, label in enumerate(get_list(key))]
+
+
+def refresh_if_stale() -> bool:
+    """Reload when the config database reports a newer version.
+
+    This is how an edit in the web UI reaches a running bot. Returns True if a
+    reload happened.
+    """
+    if not configstore.exists():
+        return False
+    current = configstore.config_version()
+    if _loaded and current == _version:
+        return False
+    reload()
+    return True
 
 
 def known_keys() -> frozenset[str]:
